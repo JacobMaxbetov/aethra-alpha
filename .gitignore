@@ -1,0 +1,21 @@
+.env
+*.pyc
+__pycache__/
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.sqlite3
+*.db
+
+# Runtime data (media ciphertext, local staging, avatars)
+app/data/*
+!app/data/media/
+app/data/media/*
+!app/data/media/.gitkeep
+app/static/avatars/*
+!app/static/avatars/.gitkeep
+
+# Build / test artifacts
+.artifacts/
+artifacts/

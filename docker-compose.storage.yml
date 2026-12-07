@@ -1,0 +1,55 @@
+# Aethra storage node — Raspberry Pi (or any always-on host) via Tailscale.
+#
+#   # On RPi (after Tailscale is up):
+#   export STORAGE_PEER_TOKEN=$(openssl rand -hex 32)
+#   export STORAGE_HOST_DIR=/mnt/ssd/aethra-media
+#   # Prefer binding only to Tailscale IP (not public internet):
+#   export STORAGE_BIND=100.x.y.z   # tailscale ip -4
+#   docker compose -f docker-compose.storage.yml up -d --build
+#
+# On VPS app .env:
+#   WORKER_TYPE=app
+#   STORAGE_PEER_URL=http://100.x.y.z:9100
+#   STORAGE_PEER_TOKEN=<same token>
+#   OPS_TOKEN=<ops secret for /api/ops/*>
+#   MEDIA_DISK_WARN_FREE_RATIO=0.15
+#   MEDIA_PENDING_WARN_COUNT=50
+#
+# Security: do NOT publish 9100 on a public interface. Use Tailscale ACL.
+
+name: aethra-storage
+
+services:
+  storage:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: aethra-app:local
+    environment:
+      WORKER_TYPE: storage
+      STORAGE_DATA_DIR: /data
+      STORAGE_PEER_TOKEN: ${STORAGE_PEER_TOKEN:?set STORAGE_PEER_TOKEN}
+    volumes:
+      - ${STORAGE_HOST_DIR:-./media-data}:/data
+    # Bind: default 0.0.0.0 inside container; host publish restricted below.
+    command: >
+      uvicorn app.storage_main:app
+      --host 0.0.0.0
+      --port 9100
+      --workers 1
+    ports:
+      # Host bind: Tailscale IP if set, else localhost-only fallback for safety
+      - "${STORAGE_BIND:-127.0.0.1}:9100:9100"
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import os,urllib.request; t=os.environ['STORAGE_PEER_TOKEN']; urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:9100/storage/health', headers={'Authorization':'Bearer '+t}), timeout=3)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s

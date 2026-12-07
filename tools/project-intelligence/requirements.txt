@@ -1,0 +1,39 @@
+# Aethra Project Intelligence — зависимости подсистемы индексации
+# Устанавливаются в изолированном venv: tools/project-intelligence/.venv
+# Никакая из этих зависимостей не требуется основному приложению Aethra.
+
+# Язык реализации
+# Python >= 3.13 (системный интерпретатор Debian)
+
+# AST-парсинг (статический, без импорта целевого кода)
+tree-sitter==0.27.0
+tree-sitter-python==0.22.0
+tree-sitter-javascript==0.25.0
+
+# Векторный поиск (опционально — graceful degradation без Qdrant)
+qdrant-client==1.11.0
+
+# Эмбеддинги (опционально — мультиязычная модель, CPU)
+sentence-transformers==4.0.1
+
+# BM25 (в памяти, без сервера)
+rank-bm25==0.2.2
+
+# Граф зависимостей (в памяти)
+networkx==3.7
+
+# MCP-сервер (transport stdio)
+mcp==1.8.0
+
+# Конфигурация (.env индексатора, отдельно от .env проекта Aethra)
+python-dotenv==1.2.4
+pydantic>=2.0
+
+# Парсинг HTML/YAML (уже есть в среде, зафиксировано для воспроизводимости)
+beautifulsoup4==4.13.4
+PyYAML==6.0.2
+
+# Тестирование и линтинг (уже есть в среде)
+pytest>=8.0
+pytest-asyncio>=1.0
+ruff>=0.14

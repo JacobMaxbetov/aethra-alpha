@@ -1,0 +1,25 @@
+.git
+.gitignore
+__pycache__
+*.pyc
+*.pyo
+.env
+.venv
+venv
+node_modules
+*.md
+CHANGES-*.md
+tests
+.github
+.pytest_cache
+.mypy_cache
+.ruff_cache
+*.zip
+artifacts
+*.sqlite3
+*.db
+
+# Never bake user ciphertext / runtime media into the image.
+app/data/
+app/static/avatars/*
+!app/static/avatars/.gitkeep

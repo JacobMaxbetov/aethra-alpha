@@ -1,0 +1,9 @@
+# Test + static-analysis dependencies.
+#   pip install -r requirements.txt -r requirements-test.txt
+#   pytest -q
+#   ruff check app tests
+pytest==9.2.0
+pytest-asyncio==1.5.0
+httpx==0.29.0
+aiosqlite==0.22.1
+ruff==0.14.10

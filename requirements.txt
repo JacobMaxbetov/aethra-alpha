@@ -1,0 +1,18 @@
+# Pinned runtime dependencies — reproducible builds for a security-sensitive app.
+# Update deliberately (and run `pytest` + `ruff check app tests`) when bumping.
+fastapi==0.165.1
+uvicorn[standard]==0.55.0
+sqlalchemy[asyncio]==2.1.9
+asyncpg==0.32.0
+python-jose[cryptography]==3.5.0
+cryptography==51.0.1
+bcrypt==5.1.0
+pydantic==2.14.4
+pydantic-settings==2.16.4
+python-multipart==0.0.34
+alembic==1.20.1
+redis==8.2.0
+websockets==17.4
+anyio==4.16.0
+httpx==0.29.0
+pywebpush==2.5.0

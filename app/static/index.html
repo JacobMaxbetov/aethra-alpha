@@ -1,0 +1,892 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Aethra</title>
+  <!-- Static Tailwind (built) + app CSS — no CDN, no style-src unsafe-inline -->
+  <link rel="stylesheet" href="/static/aethra-tailwind.css?v=12">
+  <link rel="stylesheet" href="/static/aethra-app.css?v=12">
+  <!-- Fonts: system stack only (no Google Fonts CDN) -->
+  <!-- Vendored (no unpkg / esm.sh). Crypto libs: /static/vendor/*.js -->
+  <script src="/static/vendor/lucide.min.js?v=12"></script>
+  <script type="module" src="/mls-client.js?v=12"></script>
+  <link rel="icon" type="image/x-icon" href="/favicon.ico">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <meta name="theme-color" content="#0f172a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Aethra">
+</head>
+<body class="bg-[#0a0f1c] text-white h-screen overflow-hidden font-sans">
+
+  <div class="flex h-screen">
+    <!-- Sidebar -->
+    <div id="sidebar" class="w-80 bg-[#0f172a] flex flex-col border-r border-slate-800">
+      <div data-act="showMyProfile" data-evt="click" class="p-5 bg-[#17212b] flex items-center justify-between border-b border-slate-800 cursor-pointer hover:bg-[#1e2937] transition-colors">
+        <div class="flex items-center gap-3">
+          <div class="w-9 h-9 bg-gradient-to-br from-blue-500 via-indigo-500 to-violet-500 rounded-2xl flex items-center justify-center shadow-lg shadow-blue-500/30">
+            <span class="text-xl font-bold tracking-tighter">GX</span>
+          </div>
+          <h1 class="text-3xl font-semibold tracking-tighter text-white">Aethra</h1>
+        </div>
+        <button data-act="openSettings" data-evt="click" data-stop="1" title="Настройки"
+                class="p-2 hover:bg-slate-800 rounded-xl transition-colors">
+          <i data-lucide="settings" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <div class="p-4">
+        <button data-act="showNewChatModal" data-evt="click" 
+                class="w-full bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 py-3.5 rounded-2xl flex items-center justify-center gap-2 font-semibold text-base shadow-lg shadow-blue-500/30 transition-all active:scale-95">
+          <i data-lucide="plus" class="w-5 h-5"></i> 
+          Новый чат
+        </button>
+      </div>
+
+      <div id="chatList" class="flex-1 overflow-y-auto custom-scroll px-2"></div>
+    </div>
+
+    <!-- Chat Area -->
+    <div id="chatArea" class="flex-1 flex flex-col hidden md:flex relative">
+      <!-- Пустое состояние: чат не выбран -->
+      <div id="chatEmptyState" class="flex-1 flex flex-col items-center justify-center gap-4 px-8 text-center bg-[#0a0f1c]">
+        <div class="w-16 h-16 rounded-3xl bg-gradient-to-br from-blue-500/20 to-indigo-600/20 border border-slate-700/60 flex items-center justify-center">
+          <i data-lucide="message-circle" class="w-8 h-8 text-slate-500"></i>
+        </div>
+        <div>
+          <p class="text-lg font-semibold text-slate-200">Выберите чат</p>
+          <p class="text-sm text-slate-500 mt-1 max-w-xs">Откройте диалог слева или создайте новый — здесь появится переписка</p>
+        </div>
+        <button type="button" data-act="showNewChatModal" data-evt="click"
+                class="mt-2 px-5 py-2.5 rounded-2xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-sm font-semibold shadow-lg shadow-blue-500/20">
+          Новый чат
+        </button>
+      </div>
+
+      <!-- Активный чат (скрыт пока нет selectedChatId) -->
+      <div id="chatActivePanel" class="hidden flex-1 flex flex-col min-h-0">
+      <div class="p-4 bg-[#17212b] flex items-center gap-3 border-b border-slate-800 shrink-0">
+        <button type="button" data-act="backToSidebar" data-evt="click" class="md:hidden mr-3">
+          <i data-lucide="arrow-left" class="w-6 h-6"></i>
+        </button>
+
+        <button type="button" data-act="openCurrentChatPeerProfile" data-evt="click" title="Профиль собеседника"
+                class="flex items-center gap-3 flex-1 min-w-0 text-left rounded-xl hover:bg-white/5 px-1 py-0.5 -mx-1 transition-colors">
+          <div class="w-10 h-10 bg-gradient-to-br from-indigo-400 to-blue-500 rounded-2xl flex items-center justify-center text-xl font-semibold ring-2 ring-offset-2 ring-offset-[#17212b] ring-blue-400/30 shrink-0" id="chatAvatar"></div>
+          <div class="flex-1 min-w-0">
+            <h2 id="chatName" class="font-semibold text-lg leading-tight truncate"></h2>
+            <div class="h-5 flex items-center text-xs">
+              <p id="chatStatus" class="text-slate-500 flex items-center gap-1">
+                <span id="chatStatusDot" class="w-2 h-2 bg-slate-500 rounded-full"></span>
+                <span id="chatStatusText">…</span>
+              </p>
+              <div id="typingHeader" class="hidden items-center gap-2 text-blue-400">
+                <div class="flex gap-1">
+                  <div class="typing-dot typing-dot-d0 w-1.5 h-1.5 bg-blue-400 rounded-full"></div>
+                  <div class="typing-dot typing-dot-d150 w-1.5 h-1.5 bg-blue-400 rounded-full"></div>
+                  <div class="typing-dot typing-dot-d300 w-1.5 h-1.5 bg-blue-400 rounded-full"></div>
+                </div>
+                <span class="font-medium">печатает...</span>
+              </div>
+            </div>
+          </div>
+        </button>
+        <span id="disappearHint" class="hidden text-[11px] text-amber-400/90 px-1 shrink-0" title=""></span>
+        <select id="disappearSelect" title="Автоудаление новых сообщений"
+                class="text-[11px] bg-slate-800 border border-slate-700 rounded-lg px-1.5 py-1 text-slate-300 shrink-0 max-w-[7rem]"
+                data-act="onDisappearSelect" data-evt="change" data-pass="value">
+          <option value="0">⏱ выкл</option>
+          <option value="30">30 с</option>
+          <option value="60">1 мин</option>
+          <option value="300">5 мин</option>
+          <option value="3600">1 ч</option>
+          <option value="86400">1 д</option>
+          <option value="604800">7 д</option>
+        </select>
+        <button type="button" data-act="toggleChatSearch" data-evt="click" title="Поиск в чате"
+                class="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-white/5 shrink-0">
+          <i data-lucide="search" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <div id="chatSearchBar">
+        <input id="chatSearchInput" type="search" placeholder="Поиск по расшифрованным сообщениям…" autocomplete="off" />
+      </div>
+
+      <div id="pinsBar" class="hidden shrink-0 px-3 py-1.5 border-b border-slate-800 bg-[#0f172a] flex flex-wrap gap-1.5 items-center"></div>
+
+      <div id="messagesContainer" class="flex-1 overflow-y-auto p-6 space-y-6 custom-scroll bg-[#0a0f1c]"></div>
+      
+      <div id="composerRoot" class="p-4 bg-[#17212b] border-t border-slate-800">
+        <div id="replyBar" class="hidden mb-2 px-3 py-2 rounded-xl bg-[#1e2937] border border-slate-700 flex items-start gap-2">
+          <div class="flex-1 min-w-0 border-l-2 border-blue-500 pl-2">
+            <p id="replyBarAuthor" class="text-xs text-blue-400 font-medium truncate">Ответ</p>
+            <p id="replyBarText" class="text-xs text-slate-400 truncate"></p>
+          </div>
+          <button type="button" data-act="cancelReply" data-evt="click" class="p-1 text-slate-400 hover:text-white shrink-0" title="Отменить">
+            <i data-lucide="x" class="w-4 h-4"></i>
+          </button>
+        </div>
+        <div id="editBar" class="hidden mb-2 px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-start gap-2">
+          <div class="flex-1 min-w-0">
+            <p class="text-xs text-amber-400 font-medium">Редактирование</p>
+            <p class="text-xs text-slate-400">Измените текст и нажмите отправить</p>
+          </div>
+          <button type="button" data-act="cancelEdit" data-evt="click" class="p-1 text-slate-400 hover:text-white shrink-0" title="Отменить">
+            <i data-lucide="x" class="w-4 h-4"></i>
+          </button>
+        </div>
+        <div id="attachPreviewStrip" class="attach-preview-strip hidden"></div>
+        <div id="uploadProgressWrap" class="hidden px-1 pb-2">
+          <p id="uploadProgressLabel" class="text-xs text-slate-400 mb-1">Загрузка…</p>
+          <div class="upload-progress-bar"><i id="uploadProgressBar"></i></div>
+        </div>
+        <div id="voiceRecBar" class="voice-rec-bar hidden mb-2">
+          <span class="voice-rec-dot"></span>
+          <span id="voiceRecTimer" class="text-sm text-red-300 font-medium tabular-nums">0:00</span>
+          <div id="voiceLiveWave" class="voice-live-wave" aria-hidden="true"></div>
+          <button type="button" data-act="cancelVoiceRecord" data-evt="click" class="text-xs text-slate-300 hover:text-white px-2 py-1">Отмена</button>
+          <button type="button" data-act="stopVoiceRecord" data-arg="true" data-evt="click" class="text-xs font-semibold text-red-300 hover:text-red-200 px-2 py-1">Стоп</button>
+        </div>
+        <div class="flex gap-2 items-end">
+          <button type="button" data-act="openAttachPicker" data-evt="click" title="Прикрепить"
+                  class="w-12 h-12 shrink-0 rounded-2xl bg-[#1e2937] border border-slate-700 hover:border-blue-500 flex items-center justify-center transition-colors">
+            <i data-lucide="paperclip" class="w-5 h-5 text-slate-300"></i>
+          </button>
+          <button type="button" id="voiceMicBtn" data-act="toggleVoiceRecord" data-evt="click" title="Голосовое сообщение"
+                  class="w-12 h-12 shrink-0 rounded-2xl bg-[#1e2937] border border-slate-700 hover:border-red-400 flex items-center justify-center transition-colors">
+            <i data-lucide="mic" class="w-5 h-5 text-slate-300"></i>
+          </button>
+          <input id="attachFileInput" type="file" class="hidden" multiple
+                 accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.zip,.txt,.xlsx,.pptx"
+                 data-act="onAttachFilesSelected" data-pass="event" data-evt="change">
+          <input id="messageInput" type="text" placeholder="Напишите сообщение..." 
+                 class="flex-1 bg-[#1e2937] border border-slate-700 focus:border-blue-500 rounded-3xl px-6 py-4 outline-none text-[15px] transition-all"
+                 data-act="sendMessage" data-evt="keypress" data-key="Enter">
+          <button data-act="sendMessage" data-evt="click" 
+                  class="bg-gradient-to-br from-blue-500 to-indigo-600 hover:from-blue-600 hover:to-indigo-700 w-14 h-14 rounded-3xl flex items-center justify-center transition-all active:scale-95 shadow-lg shrink-0">
+            <i data-lucide="send" class="w-6 h-6"></i>
+          </button>
+        </div>
+      </div>
+      </div><!-- /chatActivePanel -->
+    </div><!-- /chatArea -->
+
+  <!-- New Chat Modal: private + group -->
+  <div id="newChatModal" class="hidden fixed inset-0 bg-black/80 flex items-center justify-center z-50">
+    <div class="bg-[#17212b] p-8 rounded-3xl w-full max-w-md modal shadow-2xl border border-slate-700 max-h-[90vh] overflow-y-auto">
+      <h3 class="font-display text-xl font-semibold mb-4">Новый чат</h3>
+
+      <div class="flex gap-2 mb-5 p-1 bg-[#0f172a] rounded-2xl">
+        <button type="button" id="ncTabPrivate" data-act="setNewChatMode" data-arg="private" data-evt="click"
+                class="flex-1 py-2.5 rounded-xl text-sm font-semibold bg-gradient-to-r from-blue-600 to-indigo-600">Личный</button>
+        <button type="button" id="ncTabGroup" data-act="setNewChatMode" data-arg="group" data-evt="click"
+                class="flex-1 py-2.5 rounded-xl text-sm font-medium text-slate-400 hover:text-slate-200">Группа</button>
+        <button type="button" id="ncTabChannel" data-act="setNewChatMode" data-arg="channel" data-evt="click"
+                class="flex-1 py-2.5 rounded-xl text-sm font-medium text-slate-400 hover:text-slate-200">Канал</button>
+      </div>
+
+      <div id="ncGroupNameWrap" class="hidden mb-4">
+        <label class="text-xs text-slate-500 font-medium mb-1.5 block">Название группы</label>
+        <input id="newGroupName" type="text" maxlength="100" placeholder="Например: Команда"
+               class="w-full bg-[#1e2937] border border-slate-700 px-4 py-3.5 rounded-2xl outline-none text-[15px] focus:border-blue-500">
+      </div>
+
+      <div id="ncChannelFields" class="hidden mb-4 space-y-3">
+        <div>
+          <label class="text-xs text-slate-500 font-medium mb-1.5 block">Название канала</label>
+          <input id="newChannelName" type="text" maxlength="100" placeholder="Например: Новости проекта"
+                 class="w-full bg-[#1e2937] border border-slate-700 px-4 py-3.5 rounded-2xl outline-none text-[15px] focus:border-blue-500"
+                 data-act="_updateNcCreateBtn" data-evt="input">
+        </div>
+        <div>
+          <label class="text-xs text-slate-500 font-medium mb-1.5 block">Описание <span class="text-slate-600">(необязательно)</span></label>
+          <textarea id="newChannelDesc" maxlength="500" rows="2" placeholder="Кратко о чём канал"
+                    class="w-full bg-[#1e2937] border border-slate-700 px-4 py-3 rounded-2xl outline-none text-[15px] focus:border-blue-500 resize-none"></textarea>
+        </div>
+      </div>
+
+      <label class="text-xs text-slate-500 font-medium mb-1.5 block">Username</label>
+      <div class="relative mb-2">
+        <span class="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500 font-mono-id">@</span>
+        <input id="newParticipantUsername" type="text" placeholder="username"
+               autocomplete="off" spellcheck="false"
+               class="w-full bg-[#1e2937] border border-slate-700 pl-9 pr-10 py-3.5 rounded-2xl outline-none font-mono-id text-[15px] focus:border-blue-500 transition-colors"
+               data-act="onNewChatUsernameInput" data-pass="value" data-evt="input"
+               data-act="ncEnter" data-evt="keydown" data-key="Enter">
+        <div id="newChatSpinner" class="hidden absolute right-4 top-1/2 -translate-y-1/2 w-4 h-4 border-2 border-slate-500 border-t-blue-400 rounded-full animate-spin"></div>
+      </div>
+
+      <div id="newChatResult" class="hidden mb-3"></div>
+      <div id="ncGroupMembers" class="hidden flex flex-wrap gap-2 mb-3"></div>
+      <p id="newChatHint" class="text-xs text-slate-500 mb-6 min-h-[1rem]">Начните вводить, чтобы найти пользователя</p>
+
+      <div class="flex gap-3">
+        <button data-act="hideNewChatModal" data-evt="click"
+                class="flex-1 py-3.5 bg-slate-800 hover:bg-slate-700 rounded-2xl font-medium transition-colors">Отмена</button>
+        <button id="newChatCreateBtn" data-act="createNewChat" data-evt="click" disabled
+                class="flex-1 py-3.5 bg-gradient-to-r from-blue-600 to-indigo-600 rounded-2xl font-semibold opacity-40 cursor-not-allowed transition-all">Создать</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Group info modal -->
+  <div id="groupInfoModal" class="hidden fixed inset-0 bg-black/80 flex items-center justify-center z-50">
+    <div class="bg-[#17212b] p-6 rounded-3xl w-full max-w-md modal shadow-2xl border border-slate-700 max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between mb-4">
+        <h3 id="groupInfoTitle" class="font-display text-xl font-semibold truncate">Группа</h3>
+        <button type="button" data-act="hideGroupInfoModal" data-evt="click" class="w-9 h-9 rounded-full bg-black/40 hover:bg-black/60 flex items-center justify-center">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <p id="groupInfoMeta" class="text-slate-500 text-sm mb-4"></p>
+      <div id="groupInfoAdminActions" class="hidden mb-4 space-y-3">
+        <div class="flex gap-2">
+          <input id="groupRenameInput" type="text" maxlength="100" placeholder="Новое название"
+                 class="flex-1 bg-[#1e2937] border border-slate-700 px-3 py-2.5 rounded-xl outline-none text-sm focus:border-blue-500">
+          <button type="button" data-act="renameCurrentGroup" data-evt="click"
+                  class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-sm font-medium">OK</button>
+        </div>
+        <div>
+          <label class="text-xs text-slate-500 mb-1 block">Пригласить по @username</label>
+          <div class="flex gap-2">
+            <input id="groupInviteUsername" type="text" placeholder="username"
+                   class="flex-1 bg-[#1e2937] border border-slate-700 px-3 py-2.5 rounded-xl outline-none font-mono text-sm focus:border-blue-500"
+                   data-act="inviteToCurrentGroup" data-evt="keydown" data-key="Enter">
+            <button type="button" data-act="inviteToCurrentGroup" data-evt="click"
+                    class="px-4 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 text-sm font-semibold">Добавить</button>
+          </div>
+        </div>
+        <div>
+          <label class="text-xs text-slate-500 mb-1 block">Ссылка-приглашение</label>
+          <div class="flex gap-2">
+            <button type="button" data-act="createGroupInviteLink" data-evt="click"
+                    class="px-4 py-2.5 rounded-xl bg-violet-600/20 text-violet-300 text-sm font-semibold hover:bg-violet-600/30">Создать ссылку</button>
+            <button type="button" data-act="copyGroupInviteLink" data-evt="click"
+                    class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-sm font-medium hidden" id="groupInviteCopyBtn">Копировать</button>
+          </div>
+          <p id="groupInviteLinkText" class="mt-2 text-xs text-slate-400 font-mono break-all hidden"></p>
+        </div>
+      </div>
+      <h4 class="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-2">Участники</h4>
+      <div id="groupInfoMembers" class="space-y-1 text-sm"></div>
+      <button type="button" id="groupLeaveBtn" data-act="leaveCurrentGroup" data-evt="click"
+              class="mt-5 w-full py-3 rounded-2xl text-sm font-medium bg-red-500/10 text-red-400 hover:bg-red-500/20">
+        Выйти из группы
+      </button>
+    </div>
+  </div>
+
+  <!-- Channel info modal -->
+  <div id="channelInfoModal" class="hidden fixed inset-0 bg-black/80 flex items-center justify-center z-50">
+    <div class="bg-[#17212b] p-6 rounded-3xl w-full max-w-md modal shadow-2xl border border-slate-700 max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between mb-1">
+        <h3 id="channelInfoTitle" class="font-display text-xl font-semibold truncate">Канал</h3>
+        <button type="button" data-act="hideChannelInfoModal" data-evt="click"
+                class="text-slate-400 hover:text-white text-xl leading-none px-2">×</button>
+      </div>
+      <p id="channelInfoDesc" class="text-slate-400 text-sm mb-1 hidden"></p>
+      <p id="channelInfoMeta" class="text-slate-500 text-sm mb-4"></p>
+      <div id="channelInfoAdminActions" class="hidden mb-4 space-y-3">
+        <div>
+          <label class="text-xs text-slate-500 font-medium mb-1.5 block">Название</label>
+          <div class="flex gap-2">
+            <input id="channelRenameInput" type="text" maxlength="100" placeholder="Новое название"
+                   class="flex-1 bg-[#1e2937] border border-slate-700 px-3 py-2.5 rounded-xl outline-none text-sm focus:border-blue-500">
+            <button type="button" data-act="renameCurrentChannel" data-evt="click"
+                    class="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-sm font-medium">Сохранить</button>
+          </div>
+        </div>
+        <div>
+          <label class="text-xs text-slate-500 font-medium mb-1.5 block">Описание</label>
+          <textarea id="channelDescInput" maxlength="500" rows="2"
+                    class="w-full bg-[#1e2937] border border-slate-700 px-3 py-2.5 rounded-xl outline-none text-sm focus:border-blue-500 resize-none"></textarea>
+          <button type="button" data-act="saveChannelDescription" data-evt="click"
+                  class="mt-2 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-sm font-medium">Сохранить описание</button>
+        </div>
+        <div>
+          <label class="text-xs text-slate-500 font-medium mb-1.5 block">Ключ шифрования</label>
+          <p class="text-[11px] text-slate-500 mb-2">Ротация: новый ключ для новых постов. Старые сообщения читаются со старым ключом на устройствах, где он уже есть.</p>
+          <button type="button" data-act="rotateChannelKey" data-evt="click"
+                  class="px-4 py-2.5 rounded-xl bg-amber-600/90 hover:bg-amber-500 text-sm font-medium">Сменить ключ канала</button>
+          <p id="channelKeyVersionText" class="mt-1.5 text-[11px] text-slate-500"></p>
+        </div>
+        <div>
+          <label class="text-xs text-slate-500 font-medium mb-1.5 block">Пригласительная ссылка</label>
+          <div class="flex gap-2">
+            <button type="button" data-act="createChannelInviteLink" data-evt="click"
+                    class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-sm font-medium">Создать ссылку</button>
+            <button type="button" id="channelInviteCopyBtn" data-act="copyChannelInviteLink" data-evt="click"
+                    class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-sm font-medium hidden">Копировать</button>
+          </div>
+          <p id="channelInviteLinkText" class="mt-2 text-xs text-slate-400 font-mono break-all hidden"></p>
+        </div>
+      </div>
+      <div id="channelInfoMembers" class="space-y-1 text-sm mb-4"></div>
+      <button type="button" id="channelLeaveBtn" data-act="leaveCurrentChannel" data-evt="click"
+              class="w-full py-3 rounded-2xl bg-red-500/10 text-red-400 hover:bg-red-500/20 font-medium text-sm">Отписаться от канала</button>
+    </div>
+  </div>
+
+
+  <!-- Login / Register — split screen (макет §5) -->
+  <div id="loginModal" class="fixed inset-0 z-50 flex bg-[#0a0f1c]">
+    <!-- left brand panel -->
+    <div class="hidden lg:flex w-[46%] lattice-wrap items-center justify-center relative auth-hero-bg">
+      <svg viewBox="0 0 600 600" aria-hidden="true">
+        <defs>
+          <linearGradient id="latticeGrad" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#4f7cff"/>
+            <stop offset="55%" stop-color="#7c6cff"/>
+            <stop offset="100%" stop-color="#a855f7"/>
+          </linearGradient>
+        </defs>
+        <g id="latticeLines"></g>
+        <g id="latticeNodes"></g>
+      </svg>
+      <div class="relative z-10 px-14 text-center max-w-md">
+        <div class="w-16 h-16 bg-gradient-to-br from-blue-500 via-indigo-500 to-violet-500 rounded-3xl flex items-center justify-center shadow-2xl mx-auto mb-8">
+          <span class="text-3xl font-display font-bold tracking-tighter">GX</span>
+        </div>
+        <h1 class="font-display text-4xl font-semibold tracking-tight mb-4">Сообщения,<br>которые видите только вы</h1>
+        <p class="text-slate-400 text-[15px] leading-relaxed">Сквозное шифрование на протоколе MLS. Ключи никогда не покидают ваши устройства — даже мы не можем прочитать переписку.</p>
+      </div>
+    </div>
+
+    <!-- right auth card -->
+    <div class="flex-1 flex items-center justify-center px-6 bg-[#0a0f1c]">
+      <div class="w-full max-w-[380px]">
+        <div class="lg:hidden flex justify-center mb-8">
+          <div class="w-14 h-14 bg-gradient-to-br from-blue-500 via-indigo-500 to-violet-500 rounded-2xl flex items-center justify-center shadow-xl">
+            <span class="text-2xl font-display font-bold tracking-tighter">GX</span>
+          </div>
+        </div>
+
+        <div class="flex bg-[#1e2937] rounded-2xl p-1 mb-8 border border-slate-700">
+          <button type="button" id="tabLoginBtn" data-act="setAuthTab" data-arg="login" data-evt="click"
+                  class="flex-1 py-2.5 rounded-xl text-sm font-semibold transition-all auth-tab-active">Вход</button>
+          <button type="button" id="tabRegisterBtn" data-act="setAuthTab" data-arg="register" data-evt="click"
+                  class="flex-1 py-2.5 rounded-xl text-sm font-semibold transition-all text-slate-400">Регистрация</button>
+        </div>
+
+        <h2 id="authTitle" class="font-display text-2xl font-semibold mb-1.5">С возвращением</h2>
+        <p id="authSubtitle" class="text-slate-400 text-sm mb-7">Войдите в свой аккаунт, чтобы продолжить переписку.</p>
+
+        <label class="text-xs text-slate-500 font-medium mb-1.5 block">Имя пользователя</label>
+        <div class="relative mb-4">
+          <span class="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500 font-mono-id text-[15px]">@</span>
+          <input id="username" type="text" placeholder="username" autocomplete="username"
+                 class="w-full bg-[#1e2937] border border-slate-700 pl-9 pr-4 py-3.5 rounded-2xl outline-none focus:border-blue-500 transition-all text-[15px] font-mono-id">
+        </div>
+
+        <label class="text-xs text-slate-500 font-medium mb-1.5 block">Пароль</label>
+        <input id="password" type="password" placeholder="••••••••" autocomplete="current-password"
+               class="w-full bg-[#1e2937] border border-slate-700 mb-3 px-4 py-3.5 rounded-2xl outline-none focus:border-blue-500 transition-all text-[15px]">
+
+        <div id="registerExtra" class="hidden mb-1">
+          <label class="text-xs text-slate-500 font-medium mb-1.5 block">Повторите пароль</label>
+          <input id="passwordConfirm" type="password" placeholder="••••••••" autocomplete="new-password"
+                 class="w-full bg-[#1e2937] border border-slate-700 mb-4 px-4 py-3.5 rounded-2xl outline-none focus:border-blue-500 transition-all text-[15px]">
+        </div>
+
+        <button type="button" id="authSubmitBtn" data-act="authSubmit" data-evt="click"
+                class="w-full py-3.5 bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 hover:from-blue-500 hover:to-violet-500 rounded-2xl font-semibold text-[15px] mb-3 shadow-lg shadow-blue-500/20 active:scale-[.98] transition-transform">Войти</button>
+
+        <div class="flex items-center gap-3 my-5">
+          <div class="flex-1 h-px bg-slate-700"></div>
+          <span class="text-slate-500 text-xs">или</span>
+          <div class="flex-1 h-px bg-slate-700"></div>
+        </div>
+
+        <button type="button" data-act="openQrLoginModal" data-evt="click"
+                class="w-full py-3.5 rounded-2xl font-medium border border-slate-700 hover:border-blue-500 hover:bg-slate-800/50 transition-all flex items-center justify-center gap-2 text-sm">
+          <i data-lucide="qr-code" class="w-4 h-4"></i> Войти по QR-коду
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- QR Login Modal (Device A: новое / вышедшее из аккаунта устройство) -->
+  <div id="qrLoginModal" class="hidden fixed inset-0 bg-black/90 flex items-center justify-center z-50">
+    <div class="bg-[#17212b] p-8 rounded-3xl w-full max-w-sm modal shadow-2xl border border-slate-700 text-center">
+      <div class="flex items-center justify-between mb-6">
+        <h2 class="text-2xl font-semibold">Вход по QR-коду</h2>
+        <button data-act="closeQrLoginModal" data-evt="click" class="p-2 hover:bg-slate-800 rounded-xl transition-colors">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <p class="text-sm text-gray-400 mb-5">
+        Откройте Aethra на телефоне (где вы уже вошли) → значок
+        <i data-lucide="settings" class="inline w-4 h-4 align-text-bottom"></i> «Настройки» → «Устройства» →
+        «Сканировать QR-код» → наведите камеру на код.
+      </p>
+
+      <div id="qrLoginImageWrap" class="bg-white rounded-2xl p-4 mx-auto mb-4 w-56 h-56 flex items-center justify-center">
+        <img id="qrLoginImage" class="w-full h-full hidden" alt="QR-код для входа">
+        <div id="qrLoginSpinner" class="text-gray-500 text-sm">Генерация кода…</div>
+      </div>
+
+      <p class="text-sm text-gray-400 mb-1">Код сверки на телефоне:</p>
+      <p id="qrLoginFp" class="text-2xl font-mono tracking-[0.3em] mb-5">------</p>
+
+      <p id="qrLoginStatus" class="text-sm text-blue-400 mb-4 min-h-[1.25rem]">Ожидаем сканирование…</p>
+
+      <button id="qrLoginRefreshBtn" data-act="startQrLogin" data-evt="click"
+              class="hidden w-full py-3.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 rounded-2xl font-semibold transition-all">
+        Обновить код
+      </button>
+    </div>
+  </div>
+
+  <!-- QR Scan Modal (Device B: уже авторизованное устройство подтверждает вход нового) -->
+  <div id="qrScanModal" class="hidden fixed inset-0 bg-black/90 flex items-center justify-center z-50">
+    <div class="bg-[#17212b] p-8 rounded-3xl w-full max-w-sm modal shadow-2xl border border-slate-700">
+      <div class="flex items-center justify-between mb-6">
+        <h2 class="text-2xl font-semibold">Сканировать QR-код</h2>
+        <button data-act="closeQrScanModal" data-evt="click" class="p-2 hover:bg-slate-800 rounded-xl transition-colors">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <!-- Экран камеры -->
+      <div id="qrScanCameraScreen">
+        <p class="text-sm text-gray-400 mb-4">
+          Наведите камеру на QR-код, показанный на экране входа на новом устройстве.
+        </p>
+        <div class="relative bg-black rounded-2xl overflow-hidden mb-4 aspect-square">
+          <video id="qrScanVideo" class="w-full h-full object-cover" playsinline autoplay muted></video>
+          <canvas id="qrScanCanvas" class="hidden"></canvas>
+        </div>
+        <p id="qrScanError" class="hidden text-sm text-red-400 text-center"></p>
+      </div>
+
+      <!-- Экран подтверждения -->
+      <div id="qrScanConfirmScreen" class="hidden text-center">
+        <p class="text-sm text-gray-400 mb-2">Войти на новом устройстве?</p>
+        <p class="text-sm text-gray-400 mb-2">Сверьте код с тем, что показан на новом устройстве:</p>
+        <p id="qrScanFp" class="text-3xl font-mono tracking-[0.3em] mb-6">------</p>
+        <p id="qrScanConfirmError" class="hidden text-sm text-red-400 mb-4"></p>
+        <div class="flex gap-3">
+          <button data-act="denyQrScan" data-evt="click"
+                  class="flex-1 py-3.5 bg-slate-800 hover:bg-slate-700 rounded-2xl font-medium transition-colors">
+            Отклонить
+          </button>
+          <button id="qrScanConfirmBtn" data-act="confirmQrScan" data-evt="click"
+                  class="flex-1 py-3.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 rounded-2xl font-semibold transition-all">
+            Подтвердить
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+<!-- Profile Modal -->
+<div id="profileModal" class="hidden fixed inset-0 bg-black/80 flex items-center justify-center z-50">
+  <div class="bg-[#17212b] w-full max-w-md rounded-3xl overflow-hidden modal shadow-2xl">
+    
+    <div class="h-52 bg-gradient-to-br from-blue-500 via-indigo-500 to-violet-500 relative">
+      <button data-act="hideProfileModal" data-evt="click" 
+              class="absolute top-4 right-4 bg-black/40 hover:bg-black/60 w-9 h-9 rounded-full flex items-center justify-center transition-colors">
+        <i data-lucide="x" class="w-5 h-5"></i>
+      </button>
+    </div>
+
+    <!-- Avatar: camera only when #avatarEditOverlay is shown (own profile) -->
+    <div class="flex justify-center -mt-16 relative z-10">
+      <div class="relative" id="profileAvatarWrap">
+        <img id="profileAvatar" 
+             class="w-32 h-32 rounded-full border-4 border-[#17212b] object-cover shadow-xl"
+             data-act="onProfileAvatarClick" data-evt="click">
+        <div id="avatarEditOverlay" class="absolute bottom-1 right-1 bg-[#17212b] rounded-full p-1.5 shadow-lg hidden pointer-events-none">
+          <i data-lucide="camera" class="w-5 h-5"></i>
+        </div>
+        <input type="file" id="avatarInput" accept="image/*" class="hidden" data-act="uploadAvatar" data-pass="event" data-evt="change">
+      </div>
+    </div>
+
+    <div class="px-6 pb-8">
+      <div class="flex items-center justify-center gap-2 mt-3">
+        <h2 id="profileFullName" class="text-2xl font-semibold"></h2>
+        <span id="verifiedBadge" class="hidden text-blue-500">
+          <i data-lucide="check-circle" class="w-6 h-6"></i>
+        </span>
+      </div>
+      <p id="profileUsername" class="text-center text-blue-400 font-medium"></p>
+      <p id="profileLastSeen" class="text-center text-slate-500 text-xs mt-1 hidden"></p>
+
+      <!-- Own profile: editable -->
+      <div id="profileEditFields" class="mt-8 space-y-5">
+        <div>
+          <label class="text-xs text-gray-400 block mb-1">Имя</label>
+          <input id="editFullName" 
+                 class="w-full bg-[#1e2937] border border-slate-700 rounded-2xl px-4 py-3 focus:border-blue-500 outline-none">
+        </div>
+        <div>
+          <label class="text-xs text-gray-400 block mb-1">О себе</label>
+          <textarea id="editBio" rows="3"
+                    class="w-full bg-[#1e2937] border border-slate-700 rounded-2xl px-4 py-3 focus:border-blue-500 outline-none resize-none"></textarea>
+        </div>
+      </div>
+      <!-- Other profile: read-only bio (name is already in header) -->
+      <div id="profileViewFields" class="mt-8 space-y-3 hidden">
+        <div id="profileViewBioWrap" class="hidden">
+          <p class="text-xs text-gray-400 mb-1">О себе</p>
+          <p id="profileViewBio" class="text-sm text-slate-300 whitespace-pre-wrap"></p>
+        </div>
+        <p id="profileViewEmpty" class="text-sm text-slate-500 hidden">Нет описания</p>
+      </div>
+      <div class="flex gap-3 mt-8">
+        <button data-act="hideProfileModal" data-evt="click" 
+                class="flex-1 py-3.5 bg-slate-800 hover:bg-slate-700 rounded-2xl font-medium transition-colors">
+          Отмена
+        </button>
+
+        <!-- Добавь id сюда -->
+        <button id="saveProfileBtn" data-act="saveProfileChanges" data-evt="click" 
+                class="flex-1 py-3.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 rounded-2xl font-semibold transition-all">
+          Сохранить
+        </button>
+      </div>
+
+      <div id="profileBlockActions" class="mt-4 hidden">
+        <button id="profileBlockBtn" type="button"
+                class="w-full py-3.5 rounded-2xl font-medium text-sm bg-red-500/10 text-red-400 hover:bg-red-500/20 transition-colors">
+          Заблокировать
+        </button>
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<!-- Блокировка UI, пока не готов account recovery key + MLS Identity -->
+<div id="cryptoBootOverlay" class="hidden fixed inset-0 bg-[#0a0f1c]/95 flex items-center justify-center z-[70]">
+  <div class="text-center px-6 max-w-sm">
+    <div class="w-12 h-12 border-2 border-slate-600 border-t-blue-400 rounded-full animate-spin mx-auto mb-5"></div>
+    <p id="cryptoBootTitle" class="font-display text-lg font-semibold mb-2">Настройка шифрования…</p>
+    <p id="cryptoBootHint" class="text-sm text-slate-400">Готовим ключи. Пока это не завершится, создавать чаты нельзя — иначе переписка будет недоступна.</p>
+  </div>
+</div>
+
+<!-- Recovery Phrase Reveal Modal (setup / reset) -->
+<div id="recoveryPhraseModal" class="hidden fixed inset-0 bg-black/90 flex items-center justify-center z-[80]">
+  <div class="bg-[#17212b] p-8 rounded-3xl w-full max-w-lg modal shadow-2xl border border-slate-700">
+    <h2 class="text-2xl font-semibold mb-2">🔑 Recovery-фраза</h2>
+    <p class="text-sm text-gray-400 mb-5">
+      Это единственный способ восстановить историю переписки на новом устройстве.
+      Запишите эти 12 слов и храните отдельно от устройства — мы не храним эту фразу
+      и не можем её восстановить.
+    </p>
+    <div id="recoveryPhraseWords" class="grid grid-cols-3 gap-2 mb-6"></div>
+    <label class="flex items-center gap-2 mb-5 text-sm text-gray-300 cursor-pointer">
+      <input type="checkbox" id="recoveryPhraseSavedCheckbox" class="w-4 h-4">
+      Я записал(а) эти слова в надёжном месте
+    </label>
+    <button id="recoveryPhraseConfirmBtn" disabled
+            class="w-full py-3.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 disabled:opacity-40 disabled:cursor-not-allowed rounded-2xl font-semibold transition-all">
+      Продолжить
+    </button>
+  </div>
+</div>
+
+<!-- Recovery Phrase Input Modal (new device) -->
+<div id="recoveryInputModal" class="hidden fixed inset-0 bg-black/90 flex items-center justify-center z-[80]">
+  <div class="bg-[#17212b] p-8 rounded-3xl w-full max-w-lg modal shadow-2xl border border-slate-700">
+    <h2 class="text-2xl font-semibold mb-2">🔑 Восстановление истории</h2>
+    <p class="text-sm text-gray-400 mb-5">
+      Это новое устройство. Введите вашу recovery-фразу (12 слов через пробел), чтобы
+      восстановить доступ к истории переписки.
+    </p>
+    <textarea id="recoveryInputPhrase" rows="3" placeholder="слово1 слово2 слово3 ..."
+              class="w-full mb-3 bg-[#1e2937] border border-slate-700 px-4 py-3 rounded-2xl outline-none focus:border-blue-500 transition-all text-base resize-none"></textarea>
+    <p id="recoveryInputError" class="hidden text-sm text-red-400 mb-3"></p>
+    <button id="recoveryInputSubmitBtn"
+            class="w-full py-3.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 rounded-2xl font-semibold mb-3 transition-all">
+      Восстановить
+    </button>
+    <p class="text-center text-sm">
+      <a id="recoveryInputResetLink" href="#" class="text-red-400 hover:text-red-300 underline">Забыли фразу? Начать заново без истории</a>
+    </p>
+  </div>
+</div>
+
+<!-- ===================== SETTINGS OVERLAY ===================== -->
+<!-- См. aethra-design-description.md, п.1 / aethra-design-prototype.html -->
+<div id="settingsOverlay" class="hidden fixed inset-0 z-50 bg-[#0a0f1c]">
+  <div class="flex h-full">
+
+    <!-- nav rail -->
+    <div class="w-72 bg-[#0f172a] border-r border-slate-800 flex flex-col shrink-0">
+      <div class="p-5 border-b border-slate-800 flex items-center gap-3">
+        <button data-act="closeSettings" data-evt="click" class="p-2 -ml-2 hover:bg-slate-800 rounded-xl transition-colors">
+          <i data-lucide="arrow-left" class="w-5 h-5"></i>
+        </button>
+        <h2 class="text-xl font-semibold">Настройки</h2>
+      </div>
+
+      <div class="p-4 flex items-center gap-3 border-b border-slate-800">
+        <div id="settingsAvatar" class="w-12 h-12 rounded-2xl bg-gradient-to-br from-blue-500 via-indigo-500 to-violet-500 flex items-center justify-center font-semibold text-lg shrink-0 overflow-hidden">Т</div>
+        <div class="min-w-0">
+          <p id="settingsFullName" class="font-medium truncate">—</p>
+          <p id="settingsUsername" class="text-slate-500 font-mono text-xs truncate">@—</p>
+        </div>
+      </div>
+
+      <div class="p-3 space-y-1 flex-1">
+        <button data-act="setSettingsPanel" data-arg="privacy" data-evt="click" data-nav="privacy"
+                class="settings-nav-item active w-full flex items-center gap-3 px-3.5 py-3 rounded-2xl text-left transition-colors">
+          <i data-lucide="shield" class="w-[18px] h-[18px]"></i>
+          <span class="font-medium text-sm">Приватность</span>
+        </button>
+        <button data-act="setSettingsPanel" data-arg="devices" data-evt="click" data-nav="devices"
+                class="settings-nav-item w-full flex items-center gap-3 px-3.5 py-3 rounded-2xl text-left text-slate-400 transition-colors">
+          <i data-lucide="smartphone" class="w-[18px] h-[18px]"></i>
+          <span class="font-medium text-sm">Устройства</span>
+        </button>
+        <button data-act="setSettingsPanel" data-arg="chats" data-evt="click" data-nav="chats"
+                class="settings-nav-item w-full flex items-center gap-3 px-3.5 py-3 rounded-2xl text-left text-slate-400 transition-colors">
+          <i data-lucide="message-square" class="w-[18px] h-[18px]"></i>
+          <span class="font-medium text-sm">Чаты</span>
+        </button>
+        <button data-act="setSettingsPanel" data-arg="advanced" data-evt="click" data-nav="advanced"
+                class="settings-nav-item w-full flex items-center gap-3 px-3.5 py-3 rounded-2xl text-left text-slate-400 transition-colors">
+          <i data-lucide="sliders-horizontal" class="w-[18px] h-[18px]"></i>
+          <span class="font-medium text-sm">Продвинутые</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- content -->
+    <div class="flex-1 overflow-y-auto custom-scroll">
+      <div class="max-w-2xl mx-auto px-10 py-10">
+
+        <!-- PRIVACY -->
+        <div id="panel-privacy" class="settings-panel">
+          <h3 class="text-2xl font-semibold mb-1">Приватность</h3>
+          <p class="text-slate-400 text-sm mb-8">Кто вас видит и как вас находят в Aethra.</p>
+
+          <div class="bg-[#17212b] rounded-3xl border border-slate-800 p-6 mb-5">
+            <h4 class="font-semibold mb-1">Имя пользователя</h4>
+            <p class="text-slate-400 text-sm mb-5">Уникальный @username — по нему вас находят другие люди.</p>
+            <label class="text-xs text-slate-500 font-medium mb-1.5 block">Username</label>
+            <div class="relative mb-2">
+              <span class="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500 font-mono">@</span>
+              <input id="settingsUsernameInput" data-act="onSettingsUsernameInput" data-evt="input" type="text"
+                     class="w-full pl-9 pr-10 py-3.5 rounded-2xl font-mono text-[15px] bg-[#1e2937] border border-slate-700 outline-none focus:border-indigo-500">
+              <span id="settingsUsernameStatusIcon" class="absolute right-4 top-1/2 -translate-y-1/2"></span>
+            </div>
+            <p id="settingsUsernameHint" class="text-xs text-slate-500 mb-3">3–20 символов: латиница, цифры, «_».</p>
+            <button id="settingsUsernameSaveBtn" disabled data-act="settingsSaveUsername" data-evt="click"
+                    class="px-5 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 rounded-xl font-semibold text-sm disabled:opacity-40 disabled:cursor-not-allowed disabled:from-slate-700 disabled:to-slate-700">Сохранить</button>
+          </div>
+
+          <div class="bg-[#17212b] rounded-3xl border border-slate-800 p-6 mb-5">
+            <h4 class="font-semibold mb-1">Кто может писать мне первым</h4>
+            <p class="text-slate-400 text-sm mb-4">Ограничьте, кто может начать с вами новый чат.</p>
+            <div class="flex items-center justify-between py-2">
+              <span class="text-sm">Все пользователи Aethra</span>
+              <div class="settings-toggle on" data-act="toggleClassOn" data-evt="click"></div>
+            </div>
+          </div>
+
+          <div class="bg-[#17212b] rounded-3xl border border-slate-800 p-6 mb-5">
+            <h4 class="font-semibold mb-1">Recovery-фраза</h4>
+            <p class="text-slate-400 text-sm mb-4">
+              Мы не храним вашу фразу, поэтому показать её повторно нельзя — только
+              сбросить и сгенерировать новую (старая история переписки станет недоступна).
+            </p>
+            <button data-act="settingsResetRecovery" data-evt="click"
+                    class="px-5 py-2.5 bg-[#1e2937] hover:bg-slate-700 rounded-xl font-medium text-sm">Сбросить recovery-фразу</button>
+          </div>
+
+          <div class="bg-[#17212b] rounded-3xl border border-slate-800 p-6 mb-5">
+            <h4 class="font-semibold mb-1">Кто видит время «был(а) в сети»</h4>
+            <p class="text-slate-400 text-sm mb-4">Управляет видимостью last seen для других пользователей.</p>
+            <select id="settingsLastSeenVisibility" data-act="settingsSaveLastSeenPrivacy" data-evt="change"
+                    class="w-full bg-[#1e2937] border border-slate-700 rounded-2xl px-4 py-3 text-sm outline-none focus:border-indigo-500">
+              <option value="everyone">Все</option>
+              <option value="contacts">Только контакты (есть общий чат)</option>
+              <option value="nobody">Никто</option>
+            </select>
+          </div>
+
+          <div class="rounded-3xl border p-6 danger-card">
+            <h4 class="font-semibold mb-1 text-red-400">Заблокированные пользователи</h4>
+            <div id="settingsBlockedList" class="mt-3 space-y-2 text-sm text-slate-400">
+              <p class="text-slate-500">Загрузка…</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- DEVICES -->
+        <div id="panel-devices" class="settings-panel">
+          <h3 class="text-2xl font-semibold mb-1">Устройства</h3>
+          <p class="text-slate-400 text-sm mb-8">Управляйте активными сессиями и входом на новых устройствах.</p>
+
+          <div class="bg-[#17212b] rounded-3xl border border-slate-800 p-6 mb-5">
+            <div class="flex items-start gap-4">
+              <div class="w-12 h-12 rounded-2xl bg-[#1e2937] flex items-center justify-center shrink-0">
+                <i data-lucide="qr-code" class="w-6 h-6"></i>
+              </div>
+              <div class="flex-1">
+                <h4 class="font-semibold mb-1">Войти на другом устройстве</h4>
+                <p class="text-slate-400 text-sm mb-4">Отсканируйте QR-код на новом устройстве, чтобы авторизовать вход.</p>
+                <button data-act="closeSettingsOpenQrScan" data-evt="click"
+                        class="px-5 py-2.5 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 rounded-xl font-semibold text-sm">Сканировать QR-код</button>
+              </div>
+            </div>
+          </div>
+
+          <h4 class="text-sm font-semibold text-slate-500 uppercase tracking-wide mb-3">Активные сессии</h4>
+          <div id="settingsSessionsList" class="bg-[#17212b] rounded-3xl border border-slate-800 divide-y divide-slate-800 mb-5">
+            <div class="p-5 text-sm text-slate-500">Загрузка…</div>
+          </div>
+
+          <div class="rounded-3xl border p-6 danger-card">
+            <h4 class="font-semibold mb-1 text-red-400">Выход</h4>
+            <p class="text-slate-400 text-sm mb-4">Кнопка выхода перенесена сюда со страницы чатов.</p>
+            <div class="flex gap-3">
+              <button data-act="logout" data-evt="click"
+                      class="px-5 py-2.5 bg-[#1e2937] hover:bg-slate-700 rounded-xl font-medium text-sm flex items-center gap-2">
+                <i data-lucide="log-out" class="w-4 h-4"></i> Выйти на этом устройстве
+              </button>
+              <button id="settingsLogoutAllBtn" data-act="settingsLogoutEverywhere" data-evt="click"
+                      class="px-5 py-2.5 rounded-xl font-medium text-sm bg-red-500/10 text-red-400 hover:bg-red-500/20">Выйти везде</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- CHATS -->
+        <div id="panel-chats" class="settings-panel">
+          <h3 class="text-2xl font-semibold mb-1">Чаты</h3>
+          <p class="text-slate-400 text-sm mb-8">Уведомления, оформление переписки и обои чатов.</p>
+          <p class="text-xs text-slate-500 mb-5">
+            Переключатели ниже сохраняются в этом браузере и реально применяются к уведомлениям
+            и индикатору «печатает». Обои чата пока визуальная заготовка — выбор не сохраняется.
+          </p>
+
+          <div class="bg-[#17212b] rounded-3xl border border-slate-800 divide-y divide-slate-800 mb-5">
+            <div class="p-5 flex items-center justify-between">
+              <div><p class="font-medium text-sm">Уведомления о сообщениях</p><p class="text-slate-500 text-xs mt-0.5">Push и звук при новом сообщении</p></div>
+              <div class="settings-toggle" data-setting="notifications_enabled" data-act="settingsToggleClick" data-pass="this" data-evt="click"></div>
+            </div>
+            <div class="p-5 flex items-center justify-between">
+              <div><p class="font-medium text-sm">Превью текста в уведомлении</p><p class="text-slate-500 text-xs mt-0.5">Показывать текст сообщения, а не «Новое сообщение»</p></div>
+              <div class="settings-toggle" data-setting="notification_preview" data-act="settingsToggleClick" data-pass="this" data-evt="click"></div>
+            </div>
+            <div class="p-5 flex items-center justify-between">
+              <div><p class="font-medium text-sm">Индикатор «печатает…»</p></div>
+              <div class="settings-toggle" data-setting="typing_indicator" data-act="settingsToggleClick" data-pass="this" data-evt="click"></div>
+            </div>
+          </div>
+
+          <div class="bg-[#17212b] rounded-3xl border border-slate-800 p-6">
+            <h4 class="font-semibold mb-4">Обои чата</h4>
+            <div class="grid grid-cols-4 gap-3">
+              <div class="aspect-square rounded-2xl bg-gradient-to-br from-blue-500 via-indigo-500 to-violet-500 ring-2 ring-offset-2 ring-offset-[#121a2b] ring-blue-400 cursor-pointer"></div>
+              <div class="aspect-square rounded-2xl bg-gradient-to-br from-emerald-400 to-teal-600 cursor-pointer"></div>
+              <div class="aspect-square rounded-2xl bg-gradient-to-br from-amber-400 to-rose-500 cursor-pointer"></div>
+              <div class="aspect-square rounded-2xl bg-[#232f47] flex items-center justify-center cursor-pointer">
+                <i data-lucide="plus" class="w-5 h-5 text-slate-500"></i>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ADVANCED -->
+        <div id="panel-advanced" class="settings-panel">
+          <h3 class="text-2xl font-semibold mb-1">Продвинутые</h3>
+          <p class="text-slate-400 text-sm mb-8">Шифрование, данные и системные параметры.</p>
+
+          <div class="bg-[#17212b] rounded-3xl border border-slate-800 p-6 mb-5">
+            <h4 class="font-semibold mb-1">Протокол шифрования</h4>
+            <p class="text-slate-400 text-sm">
+              Все чаты используют MLS (Messaging Layer Security) — сквозное шифрование
+              с автоматической сменой ключей.
+            </p>
+          </div>
+
+          <div class="bg-[#17212b] rounded-3xl border border-slate-800 divide-y divide-slate-800 mb-5">
+            <div class="p-5 flex items-center justify-between">
+              <div>
+                <p class="font-medium text-sm">Кэш медиафайлов</p>
+                <p id="settingsCacheSize" class="text-slate-500 text-xs mt-0.5">—</p>
+              </div>
+              <button id="settingsClearCacheBtn" data-act="settingsClearCache" data-evt="click" class="text-xs font-medium text-indigo-400 hover:text-indigo-300">Очистить</button>
+            </div>
+            <div class="p-5 flex items-center justify-between">
+              <p class="font-medium text-sm">Автозагрузка медиа</p>
+              <div class="settings-toggle" data-setting="media_autodownload" data-act="settingsToggleClick" data-pass="this" data-evt="click"></div>
+            </div>
+          </div>
+
+          <div class="rounded-3xl border p-6 danger-card">
+            <h4 class="font-semibold mb-1 text-red-400">Удаление аккаунта</h4>
+            <p class="text-slate-400 text-sm mb-4">Необратимо удалит аккаунт, чаты и ключи со всех устройств.</p>
+            <button data-act="settingsOpenDeleteAccount" data-evt="click"
+                    class="px-5 py-2.5 rounded-xl font-medium text-sm bg-red-500/10 text-red-400 hover:bg-red-500/20">Удалить аккаунт</button>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Delete account confirmation modal -->
+<div id="deleteAccountModal" class="hidden fixed inset-0 z-[60] bg-black/60 flex items-center justify-center p-4">
+  <div class="bg-[#0f172a] border border-slate-800 rounded-3xl p-6 w-full max-w-sm">
+    <h3 class="text-lg font-semibold text-red-400 mb-2">Удалить аккаунт навсегда?</h3>
+    <p class="text-slate-400 text-sm mb-4">
+      Это удалит ваш аккаунт, все чаты, ключи шифрования и историю переписки со всех устройств.
+      Отменить это действие нельзя. Введите пароль, чтобы подтвердить.
+    </p>
+    <input id="deleteAccountPassword" type="password" placeholder="Пароль"
+           class="w-full mb-2 px-4 py-3 rounded-2xl bg-[#1e2937] border border-slate-700 outline-none focus:border-red-500 text-sm">
+    <p id="deleteAccountError" class="text-xs text-red-400 mb-3 hidden"></p>
+    <div class="flex gap-3">
+      <button data-act="settingsCloseDeleteAccount" data-evt="click"
+              class="flex-1 px-4 py-2.5 bg-[#1e2937] hover:bg-slate-700 rounded-xl font-medium text-sm">Отмена</button>
+      <button id="deleteAccountConfirmBtn" data-act="settingsConfirmDeleteAccount" data-evt="click"
+              class="flex-1 px-4 py-2.5 bg-red-600 hover:bg-red-500 rounded-xl font-semibold text-sm">Удалить</button>
+    </div>
+  </div>
+</div>
+
+<script src="/static/app.js?v=15" defer></script>
+
+
+  <!-- Message context menu (вне модалок — иначе display:none родителя прячет меню) -->
+  <div id="contextMenu" class="context-menu" data-stop="1">
+      <button type="button" data-act="showMessageInfo" data-evt="click"><i data-lucide="info" class="w-4 h-4"></i> Инфо о сообщении</button>
+      <button type="button" data-act="copyMessage" data-evt="click"><i data-lucide="copy" class="w-4 h-4"></i> Копировать</button>
+      <button type="button" data-act="replyToMessage" data-evt="click"><i data-lucide="reply" class="w-4 h-4"></i> Ответить</button>
+      <button type="button" data-act="forwardMessage" data-evt="click"><i data-lucide="forward" class="w-4 h-4"></i> Переслать</button>
+      <button type="button" id="pinBtn" data-act="togglePinMessage" data-evt="click"><i data-lucide="pin" class="w-4 h-4"></i> <span id="pinBtnLabel">Закрепить</span></button>
+      <div class="reaction-picker px-2 py-1.5 flex flex-wrap gap-1 border-t border-slate-700/80">
+        <button type="button" class="reaction-emoji-btn" data-act="reactEmoji" data-arg="👍" data-evt="click">👍</button>
+        <button type="button" class="reaction-emoji-btn" data-act="reactEmoji" data-arg="❤️" data-evt="click">❤️</button>
+        <button type="button" class="reaction-emoji-btn" data-act="reactEmoji" data-arg="😂" data-evt="click">😂</button>
+        <button type="button" class="reaction-emoji-btn" data-act="reactEmoji" data-arg="🔥" data-evt="click">🔥</button>
+        <button type="button" class="reaction-emoji-btn" data-act="reactEmoji" data-arg="😮" data-evt="click">😮</button>
+        <button type="button" class="reaction-emoji-btn" data-act="reactEmoji" data-arg="😢" data-evt="click">😢</button>
+        <button type="button" class="reaction-emoji-btn" data-act="reactEmoji" data-arg="🎉" data-evt="click">🎉</button>
+        <button type="button" class="reaction-emoji-btn" data-act="reactEmoji" data-arg="👏" data-evt="click">👏</button>
+      </div>
+      <button type="button" id="editBtn" data-act="editMessage" data-evt="click"><i data-lucide="edit" class="w-4 h-4"></i> Изменить</button>
+      <button type="button" id="deleteBtn" data-act="deleteMessage" data-evt="click" class="danger"><i data-lucide="trash-2" class="w-4 h-4"></i> Удалить</button>
+  </div>
+
+  <!-- Forward target picker (Sprint E) -->
+  <div id="forwardModal" class="hidden fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4">
+    <div class="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-sm max-h-[70vh] flex flex-col shadow-xl" data-stop="1">
+      <div class="flex items-center justify-between px-4 py-3 border-b border-slate-800">
+        <h3 class="font-semibold text-sm">Переслать в чат</h3>
+        <button type="button" class="text-slate-400 hover:text-white text-lg leading-none" data-act="closeForwardModal" data-evt="click">×</button>
+      </div>
+      <div id="forwardChatList" class="overflow-y-auto custom-scroll flex-1 p-2 space-y-1"></div>
+    </div>
+  </div>
+</body>
+</html>

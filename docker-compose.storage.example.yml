@@ -1,0 +1,33 @@
+# Пример: storage-нода на RPi (Tailscale). Не публиковать 9100 в интернет.
+name: aethra-storage
+
+services:
+  storage:
+    image: aethra-app:local
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      WORKER_TYPE: storage
+      STORAGE_DATA_DIR: /data
+      STORAGE_PEER_TOKEN: ${STORAGE_PEER_TOKEN:?set token}
+    volumes:
+      - ${STORAGE_HOST_DIR:-./media-data}:/data
+    command: >
+      uvicorn app.storage_main:app
+      --host 0.0.0.0
+      --port 9100
+    ports:
+      - "9100:9100"
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:9100/storage/health', headers={'Authorization':'Bearer '+__import__('os').environ['STORAGE_PEER_TOKEN']}), timeout=3)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3

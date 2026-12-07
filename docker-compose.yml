@@ -1,0 +1,89 @@
+# Aethra — one-command local stack (Debian / Docker Compose v2)
+#
+#   cp .env.example .env   # once: set SECRET_KEY
+#   docker compose up --build
+#
+# App: http://127.0.0.1:8000
+
+name: aethra
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-aethra}
+      POSTGRES_USER: ${POSTGRES_USER:-aethra}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-aethra}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-aethra} -d ${POSTGRES_DB:-aethra}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: aethra-app:local
+    ports:
+      - "${APP_PORT:-8000}:8000"
+    env_file:
+      - .env
+    environment:
+      # Always point at compose services (overrides host-oriented values in .env)
+      # Prod HTTPS only — leave false for http://localhost
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-aethra}:${POSTGRES_PASSWORD:-aethra}@postgres:5432/${POSTGRES_DB:-aethra}
+      REDIS_URL: redis://redis:6379/0
+      REQUIRE_REDIS: ${REQUIRE_REDIS:-true}
+      ENABLE_DOCS: ${ENABLE_DOCS:-false}
+      # Do not serve traffic against an old/partial schema.
+      MIGRATIONS_REQUIRED: ${MIGRATIONS_REQUIRED:-true}
+      # CORS for browser on host
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://127.0.0.1:8000,http://localhost:8000}
+    volumes:
+      # Keep E2EE media blobs across rebuilds
+      - media_data:/app/app/data/media
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    # 1 worker = simpler local; set APP_WORKERS=2 when you want Redis fan-out stress
+    command: >
+      uvicorn app.main:app
+      --host 0.0.0.0
+      --port 8000
+      --workers ${APP_WORKERS:-1}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 40s
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:
+  media_data:
