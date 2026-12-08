@@ -38,22 +38,27 @@ async def _login(client, user):
 
 
 async def _send_welcome(client, headers, mls_group_id, target_user_id,
-                       welcome=WELCOME, ratchet=RATCHET):
-    return await client.post(
-        "/api/mls/welcome",
-        json={
-            "mls_group_id": mls_group_id,
-            "target_user_id": target_user_id,
-            "welcome_message": welcome,
-            "ratchet_tree": ratchet,
-        },
-        headers=headers,
-    )
+                       welcome=WELCOME, ratchet=RATCHET, leaf=None):
+    body = {
+        "mls_group_id": mls_group_id,
+        "target_user_id": target_user_id,
+        "welcome_message": welcome,
+        "ratchet_tree": ratchet,
+    }
+    if leaf is not None:
+        body["target_leaf_index"] = leaf
+    return await client.post("/api/mls/welcome", json=body, headers=headers)
 
 
 async def _get_welcomes(client, headers, mls_group_id):
     return await client.get(
         f"/api/mls/group/{mls_group_id}/welcome", headers=headers
+    )
+
+
+async def _get_leaves(client, headers, mls_group_id):
+    return await client.get(
+        f"/api/mls/group/{mls_group_id}/leaves", headers=headers
     )
 
 
@@ -257,3 +262,64 @@ async def test_history_key_envelope_acl_and_overwrite_policy(client):
         "mls_group_id": gid, "user_id": b["id"], "encrypted_key": "late",
     }])
     assert r.status_code == 400
+
+
+async def test_leaf_registry_roundtrip_and_acl(client):
+    """Leaf registry lets any member/device rebuild userId → leaf for Remove."""
+    a, b, c, chat = await _group(client)
+    gid = chat["mls_group_id"]
+    outsider = await register(client)
+
+    # Founder is always leaf 0: chat creation seeds the registry.
+    leaves = (await _get_leaves(client, a["headers"], gid)).json()["leaves"]
+    assert leaves == [{"user_id": a["id"], "leaf_index": 0}]
+
+    # The Welcome that adds B carries the leaf OpenMLS gave B.
+    sent = await _send_welcome(client, a["headers"], gid, b["id"], leaf=1)
+    assert sent.status_code == 200, sent.text
+
+    expected = [
+        {"user_id": a["id"], "leaf_index": 0},
+        {"user_id": b["id"], "leaf_index": 1},
+    ]
+    # Every member reads it, from any device (F5 / second session).
+    for headers in (a["headers"], b["headers"], await _login(client, b), c["headers"]):
+        got = await _get_leaves(client, headers, gid)
+        assert got.status_code == 200, got.text
+        assert got.json()["leaves"] == expected
+    # Non-member and unknown group are denied the same way.
+    assert (await _get_leaves(client, outsider["headers"], gid)).status_code == 403
+    assert (await _get_leaves(client, a["headers"], "mls_" + "0" * 16)).status_code == 403
+
+    # Retry of the same Welcome for the same target is allowed...
+    assert (await _send_welcome(client, a["headers"], gid, b["id"], leaf=1)).status_code == 200
+    # ...but a leaf cannot be assigned to two members.
+    clash = await _send_welcome(client, a["headers"], gid, c["id"], leaf=1)
+    assert clash.status_code == 409
+    # Target must belong to the MLS group, and the leaf must be sane.
+    assert (await _send_welcome(client, a["headers"], gid, outsider["id"], leaf=2)).status_code == 400
+    assert (await _send_welcome(client, a["headers"], gid, c["id"], leaf=-1)).status_code == 422
+
+    # Legacy Welcome without a leaf does not corrupt the registry.
+    assert (await _send_welcome(client, a["headers"], gid, c["id"])).status_code == 200
+    assert len((await _get_leaves(client, a["headers"], gid)).json()["leaves"]) == 2
+
+
+async def test_leaf_registry_cleared_on_kick_and_leave(client):
+    a, b, c, chat = await _group(client)
+    gid = chat["mls_group_id"]
+    for user, leaf in ((b, 1), (c, 2)):
+        assert (await _send_welcome(client, a["headers"], gid, user["id"], leaf=leaf)).status_code == 200
+    assert len((await _get_leaves(client, a["headers"], gid)).json()["leaves"]) == 3
+
+    kicked = await client.delete(
+        f"/api/chats/{chat['id']}/members/{b['id']}", headers=a["headers"]
+    )
+    assert kicked.status_code == 204
+    left = await client.delete(
+        f"/api/chats/{chat['id']}/members/me", headers=c["headers"]
+    )
+    assert left.status_code == 204
+
+    leaves = (await _get_leaves(client, a["headers"], gid)).json()["leaves"]
+    assert leaves == [{"user_id": a["id"], "leaf_index": 0}]

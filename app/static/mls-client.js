@@ -520,13 +520,66 @@ class GenixMLS {
     }
 
     _nextLeafIndex(mlsGroupId) {
-        const m = this._leafMap(mlsGroupId);
-        let max = -1;
-        for (const v of m.values()) {
+        // OpenMLS заполняет ПЕРВЫЙ свободный leaf (проверено эмпирически:
+        // после Remove добавление переиспользует освободившийся индекс),
+        // поэтому max+1 после кика дал бы неверный (чужой) leaf.
+        const used = new Set();
+        for (const v of this._leafMap(mlsGroupId).values()) {
             const n = Number(v);
-            if (Number.isFinite(n) && n > max) max = n;
+            if (Number.isFinite(n) && n >= 0) used.add(n);
         }
-        return max + 1;
+        let i = 0;
+        while (used.has(i)) i++;
+        return i;
+    }
+
+    /** Заменить локальную карту leaf'ов (из серверного реестра после F5/на 2-м устройстве). */
+    applyLeafMap(mlsGroupId, entries) {
+        if (!mlsGroupId || !Array.isArray(entries)) return;
+        const map = new Map();
+        for (const e of entries) {
+            const uid = Array.isArray(e) ? e[0] : e?.user_id;
+            const leaf = Array.isArray(e) ? e[1] : e?.leaf_index;
+            if (uid == null || leaf == null) continue;
+            const n = Number(leaf);
+            if (Number.isFinite(n) && n >= 0) map.set(String(uid), n);
+        }
+        this._leafByUser.set(String(mlsGroupId), map);
+        this.schedulePersist();
+    }
+
+    /** Текущая карта leaf'ов (для отладки/слияния). */
+    getLeafEntries(mlsGroupId) {
+        return [...this._leafMap(mlsGroupId).entries()].map(([uid, leaf]) => ({
+            user_id: Number(uid),
+            leaf_index: Number(leaf),
+        }));
+    }
+
+    /** Удалить участника из карты (после kick/leave, когда сервер уже почистил реестр). */
+    forgetLeaf(mlsGroupId, userId) {
+        if (!mlsGroupId || userId == null) return;
+        const changed = this._leafMap(mlsGroupId).delete(String(userId));
+        if (changed) this.schedulePersist();
+    }
+
+    /**
+     * Безопасно ли делать Remove по этой карте? Все участники чата должны
+     * иметь известный и уникальный leaf. Иначе propose_and_commit_remove
+     * может удалить ЧУЖОГО участника (leaf переиспользуется после Remove).
+     */
+    canSafelyRemove(mlsGroupId, memberIds) {
+        if (!mlsGroupId || !Array.isArray(memberIds) || !memberIds.length) return false;
+        const m = this._leafMap(mlsGroupId);
+        const seen = new Set();
+        for (const uid of memberIds) {
+            const v = m.get(String(uid));
+            if (v == null || !Number.isFinite(Number(v))) return false;
+            const n = Number(v);
+            if (seen.has(n)) return false;
+            seen.add(n);
+        }
+        return true;
     }
 
     /**

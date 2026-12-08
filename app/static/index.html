@@ -10,7 +10,7 @@
   <!-- Fonts: system stack only (no Google Fonts CDN) -->
   <!-- Vendored (no unpkg / esm.sh). Crypto libs: /static/vendor/*.js -->
   <script src="/static/vendor/lucide.min.js?v=12"></script>
-  <script type="module" src="/mls-client.js?v=12"></script>
+  <script type="module" src="/mls-client.js?v=16"></script>
   <link rel="icon" type="image/x-icon" href="/favicon.ico">
   <link rel="manifest" href="/manifest.webmanifest">
   <meta name="theme-color" content="#0f172a">
@@ -262,14 +262,14 @@
             <input id="groupInviteUsername" type="text" placeholder="username"
                    class="flex-1 bg-[#1e2937] border border-slate-700 px-3 py-2.5 rounded-xl outline-none font-mono text-sm focus:border-blue-500"
                    data-act="inviteToCurrentGroup" data-evt="keydown" data-key="Enter">
-            <button type="button" data-act="inviteToCurrentGroup" data-evt="click"
+            <button type="button" id="groupInviteBtn" data-act="inviteToCurrentGroup" data-evt="click"
                     class="px-4 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 text-sm font-semibold">Добавить</button>
           </div>
         </div>
         <div>
           <label class="text-xs text-slate-500 mb-1 block">Ссылка-приглашение</label>
           <div class="flex gap-2">
-            <button type="button" data-act="createGroupInviteLink" data-evt="click"
+            <button type="button" id="groupInviteCreateLinkBtn" data-act="createGroupInviteLink" data-evt="click"
                     class="px-4 py-2.5 rounded-xl bg-violet-600/20 text-violet-300 text-sm font-semibold hover:bg-violet-600/30">Создать ссылку</button>
             <button type="button" data-act="copyGroupInviteLink" data-evt="click"
                     class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-sm font-medium hidden" id="groupInviteCopyBtn">Копировать</button>
@@ -880,7 +880,7 @@
 </div>
 
 <script src="/static/media-safety.js?v=15" defer></script>
-<script src="/static/app.js?v=15" defer></script>
+<script src="/static/app.js?v=16" defer></script>
 
 
   <!-- Message context menu (вне модалок — иначе display:none родителя прячет меню) -->

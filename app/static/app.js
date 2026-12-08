@@ -2140,17 +2140,13 @@
                   }
                   renderChatList();
               }
-              // Admin with live MLS: wrap new members (Welcome) if we can
-              const added = Array.isArray(data.added_user_ids) ? data.added_user_ids : [];
-              if (c && c.mls_group_id && added.length && typeof addParticipantToMlsGroup === 'function') {
-                  const isAdm = c.my_role === 'admin' || (c.creator_id != null && Number(c.creator_id) === Number(currentUserId));
-                  if (isAdm && aethraMLS?.isLiveReady?.(c.mls_group_id)) {
-                      for (const uid of added) {
-                          if (Number(uid) === Number(currentUserId)) continue;
-                          addParticipantToMlsGroup(c.mls_group_id, cid, Number(uid)).catch((e) =>
-                              console.warn('MLS wrap after members_updated:', e)
-                          );
-                      }
+              // Роспись изменилась: убрать вышедших/кикнутых из карты leaf'ов,
+              // иначе следующее добавление выберет занятый слот (leaf переиспользуется).
+              // Welcome рассылает ТОЛЬКО инициатор (inviteToCurrentGroup), а не каждый
+              // admin: параллельные Add-commit'ы расходили бы эпохи MLS-группы.
+              if (c && c.mls_group_id) {
+                  for (const uid of [data.kicked_user_id, data.left_user_id]) {
+                      if (uid != null) aethraMLS?.forgetLeaf?.(c.mls_group_id, Number(uid));
                   }
               }
               // Refresh open group-info modal so roster stays consistent
@@ -2570,6 +2566,32 @@
     }
 
     // ==================== MLS PROVISIONING ====================
+    /**
+     * Обновить локальную карту leaf'ов из серверного реестра.
+     * Нужно после F5 / на втором устройстве / другому admin'у, иначе Remove
+     * может целиться в неверный leaf (OpenMLS переиспользует освободившиеся).
+     * Возвращает true, если реестр успешно прочитан.
+     */
+    async function syncMlsLeafMap(mlsGroupId) {
+        if (!mlsGroupId || !getToken() || !aethraMLS?.applyLeafMap) return false;
+        try {
+            const res = await fetch(`/api/mls/group/${encodeURIComponent(mlsGroupId)}/leaves`, {
+                credentials: 'include',
+                headers: { Authorization: `Bearer ${getToken()}` },
+            });
+            if (!res.ok) {
+                console.warn('leaf registry недоступен:', res.status);
+                return false;
+            }
+            const data = await res.json();
+            aethraMLS.applyLeafMap(mlsGroupId, data.leaves || []);
+            return true;
+        } catch (e) {
+            console.warn('leaf registry error:', e);
+            return false;
+        }
+    }
+
     // Основатель добавляет одного участника: берёт его KeyPackage с сервера, считает
     // commit+welcome локально через WASM, рассылает Welcome адресату и Commit — остальным.
     async function addParticipantToMlsGroup(mlsGroupId, chatId, targetUserId) {
@@ -2610,7 +2632,10 @@
                 }
             }
 
-            const { commit, welcome, ratchetTree } = aethraMLS.addMember(mlsGroupId, keyPackageB64, targetUserId);
+            // Реестр leaf'ов с сервера → точный свободный слот (OpenMLS
+            // переиспользует освободившиеся leaf после Remove).
+            await syncMlsLeafMap(mlsGroupId);
+            const { commit, welcome, ratchetTree, leafIndex } = aethraMLS.addMember(mlsGroupId, keyPackageB64, targetUserId);
 
             // ── ПОРЯДОК СТРОГО ВАЖЕН ──────────────────────────────────────────────
             // 1. Сначала кладём конверт с ключом истории на сервер.
@@ -2627,17 +2652,23 @@
                 console.warn(`⚠️ ECDH-ключ участника ${targetUserId} не найден — конверт истории не создан`);
             }
 
-            // 2. Welcome + RatchetTree — лично для нового участника
-            await fetch('/api/mls/welcome', {
+            // 2. Welcome + RatchetTree — лично для нового участника.
+            //    target_leaf_index попадает в серверный реестр leaf'ов: любой
+            //    admin/устройство сможет позже выполнить MLS Remove.
+            const welcomeRes = await fetch('/api/mls/welcome', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
                 body: JSON.stringify({
                     mls_group_id: mlsGroupId,
                     target_user_id: targetUserId,
                     welcome_message: welcome,
-                    ratchet_tree: ratchetTree
+                    ratchet_tree: ratchetTree,
+                    target_leaf_index: leafIndex != null ? leafIndex : undefined
                 })
             });
+            if (!welcomeRes.ok) {
+                console.warn('MLS Welcome не сохранён:', welcomeRes.status);
+            }
 
             // 3. Commit — всем остальным, кто уже состоит в группе (живьём через WS)
             await fetch('/api/messages/mls/relay', {
@@ -2695,6 +2726,8 @@
             for (const w of welcomes) {
                 try {
                     aethraMLS.joinGroup(mlsGroupId, w.welcome_message, w.ratchet_tree, { force: true });
+                    // Подтянуть карту leaf'ов: свой leaf и остальные участники.
+                    await syncMlsLeafMap(mlsGroupId);
                     return 'joined';
                 } catch (e) {
                     lastErr = e;
@@ -5593,6 +5626,17 @@ async function renderNewMessage(msg) {
         const n = members.length;
         const word = n === 1 ? 'участник' : (n > 1 && n < 5 ? 'участника' : 'участников');
         if (meta) meta.textContent = `${n} / 50 ${word}`;
+        // Лимит 50: не даём начать добавление, сервер всё равно откажет.
+        const atLimit = n >= 50;
+        for (const elId of ['groupInviteUsername', 'groupInviteBtn', 'groupInviteCreateLinkBtn']) {
+            const el = document.getElementById(elId);
+            if (!el) continue;
+            el.disabled = atLimit;
+            el.classList.toggle('opacity-40', atLimit);
+            el.classList.toggle('cursor-not-allowed', atLimit);
+        }
+        const invInput = document.getElementById('groupInviteUsername');
+        if (invInput) invInput.placeholder = atLimit ? 'Лимит 50 участников' : 'username';
         if (window.lucide) lucide.createIcons();
       } catch (e) {
         console.error(e);
@@ -5653,6 +5697,11 @@ async function renderNewMessage(msg) {
     async function inviteToCurrentGroup() {
       const gid = getGroupInfoChatId();
       if (!gid || !getToken()) return;
+      const chatNow = (chats || []).find(x => Number(x.id) === Number(gid));
+      if (chatNow && Array.isArray(chatNow.participants) && chatNow.participants.length >= 50) {
+        alert('В группе максимум 50 участников');
+        return;
+      }
       const raw = (document.getElementById('groupInviteUsername')?.value || '').replace(/^@/, '').trim();
       if (!raw) {
         alert('Укажите username');
@@ -6029,23 +6078,29 @@ function setGroupStatusHeader(chat) {
         const chat = chats.find(x => Number(x.id) === Number(gid));
         const mlsGroupId = chat?.mls_group_id || selectedMlsGroupId;
 
-        // MLS self-Remove (if leaf known) + relay before server ACL leave
+        // MLS self-Remove (если карта leaf'ов полная) + relay before server ACL leave
         if (mlsGroupId && aethraMLS?.isLiveReady?.(mlsGroupId) && currentUserId != null) {
           try {
-            const removed = aethraMLS.removeMember(mlsGroupId, currentUserId);
-            if (removed?.commit) {
-              await fetch('/api/messages/mls/relay', {
-                method: 'POST',
-                credentials: 'include',
-                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken()}` },
-                body: JSON.stringify({
-                  mls_group_id: mlsGroupId,
-                  chat_id: gid,
-                  payload: removed.commit,
-                  message_type: 'commit',
-                }),
-              });
-              console.log('🔐 MLS self-Remove commit relayed on leave');
+            await syncMlsLeafMap(mlsGroupId);
+            const memberIds = Array.isArray(chat?.participants) ? chat.participants.map(Number) : [];
+            if (!aethraMLS.canSafelyRemove?.(mlsGroupId, memberIds)) {
+              console.warn('MLS self-Remove skipped (leaf map incomplete) — ACL-only leave');
+            } else {
+              const removed = aethraMLS.removeMember(mlsGroupId, currentUserId);
+              if (removed?.commit) {
+                await fetch('/api/messages/mls/relay', {
+                  method: 'POST',
+                  credentials: 'include',
+                  headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken()}` },
+                  body: JSON.stringify({
+                    mls_group_id: mlsGroupId,
+                    chat_id: gid,
+                    payload: removed.commit,
+                    message_type: 'commit',
+                  }),
+                });
+                console.log('🔐 MLS self-Remove commit relayed on leave');
+              }
             }
           } catch (e) {
             console.warn('MLS self-Remove on leave failed, continuing ACL leave:', e);
@@ -6405,25 +6460,31 @@ function isChannelAdminUser(chat) {
         const chat = chats.find(x => Number(x.id) === Number(gid));
         const mlsGroupId = chat?.mls_group_id || null;
 
-        // 1) MLS Remove commit (если знаем leaf) + relay остальным — до серверного ACL
+        // 1) MLS Remove commit (если карта leaf'ов полная) + relay остальным — до серверного ACL
         if (mlsGroupId && aethraMLS?.isLiveReady?.(mlsGroupId)) {
           try {
-            const removed = aethraMLS.removeMember(mlsGroupId, userId);
-            if (removed?.commit) {
-              await fetch('/api/messages/mls/relay', {
-                method: 'POST',
-                credentials: 'include',
-                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken()}` },
-                body: JSON.stringify({
-                  mls_group_id: mlsGroupId,
-                  chat_id: gid,
-                  payload: removed.commit,
-                  message_type: 'commit',
-                }),
-              });
-              console.log(`🔐 MLS Remove commit for user ${userId} relayed`);
+            await syncMlsLeafMap(mlsGroupId);
+            const memberIds = Array.isArray(chat?.participants) ? chat.participants.map(Number) : [];
+            if (aethraMLS.canSafelyRemove?.(mlsGroupId, memberIds)) {
+              const removed = aethraMLS.removeMember(mlsGroupId, userId);
+              if (removed?.commit) {
+                await fetch('/api/messages/mls/relay', {
+                  method: 'POST',
+                  credentials: 'include',
+                  headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${getToken()}` },
+                  body: JSON.stringify({
+                    mls_group_id: mlsGroupId,
+                    chat_id: gid,
+                    payload: removed.commit,
+                    message_type: 'commit',
+                  }),
+                });
+                console.log(`🔐 MLS Remove commit for user ${userId} relayed`);
+              } else {
+                console.warn('MLS Remove skipped (no commit) — ACL-only kick');
+              }
             } else {
-              console.warn('MLS Remove skipped (no leaf map) — ACL-only kick');
+              console.warn('MLS Remove skipped (leaf map incomplete) — ACL-only kick');
             }
           } catch (e) {
             console.warn('MLS Remove failed, continuing with server kick:', e);
@@ -6462,6 +6523,7 @@ async function openCurrentChatPeerProfile() {
         if (!chat) return;
         if (chat.chat_type === 'group') {
             await openGroupInfoModal(chat.id);
+            return;
         } else if (chat.chat_type === 'channel') {
             await openChannelInfoModal(chat.id);
             return;

@@ -30,6 +30,10 @@ class MLSWelcomeRequest(BaseModel):
     target_user_id: int
     welcome_message: str = Field(..., min_length=1, max_length=262_144)
     ratchet_tree: str = Field(..., min_length=1, max_length=262_144)
+    # Leaf, который OpenMLS выдал новому участнику (адден знает его точно,
+    # потому что сам выбирает свободный слот). Сервер хранит карту leaf'ов,
+    # чтобы Remove мог выполнить любой admin с любого устройства.
+    target_leaf_index: Optional[int] = Field(None, ge=0, le=65_535)
 
 
 class MLSWelcomeResponse(BaseModel):

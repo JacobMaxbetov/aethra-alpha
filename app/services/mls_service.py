@@ -30,7 +30,15 @@ class MLSService:
 
         participants = list(set([creator_id] + data.participant_ids))
         for user_id in participants:
-            db.add(MLSGroupMember(mls_group_id=mls_group.id, user_id=user_id))
+            # Основатель всегда занимает leaf 0 (Group.create_new). Остальные
+            # получат leaf при добавлении (Welcome → target_leaf_index).
+            db.add(
+                MLSGroupMember(
+                    mls_group_id=mls_group.id,
+                    user_id=user_id,
+                    leaf_index=0 if int(user_id) == int(creator_id) else None,
+                )
+            )
 
         await db.commit()
         await db.refresh(mls_group)

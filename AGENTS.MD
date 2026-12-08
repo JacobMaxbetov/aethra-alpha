@@ -34,7 +34,7 @@ agents.md
 > hydrate-лимит 3 попытки на frame, bounded 401 retry; server-side MLS
 > Welcome/Remove/relay/history-key ACL покрыты тестами (2 устройства, F5,
 > kick); reactions hydrate после смены чата и forward-медиа без «пустых»
-> пузырей. `pytest`: 56 passed + 8 JS-тестов. Changelog —
+> пузырей. `pytest`: 58 passed + 8 JS-тестов. Changelog —
 > `CHANGES-TXTs/CHANGES-sprint-e2-p0-2026-12-08.md`.
 
 > **Правило приоритета:** нативные клиенты (Android APK / Windows exe) — **в самом конце**,
@@ -55,7 +55,7 @@ agents.md
 | Recovery-фраза (BIP39) | ✅ | Account-level ECDH, `/api/recovery/{setup,backup,rotate}`; validated JWK/KDF |
 | Сессии / logout | ✅ | `user_sessions`, revoke one / revoke-all, JWT jti blacklist (REQUIRE_REDIS fail-closed) |
 | Профиль, аватар, username search | ✅ | Аватар 2 MiB + magic bytes; username available + PATCH |
-| Группы | ✅ | Roles/invite/kick/leave + **ACL tests**; invite datetime-safe; MLS Remove WASM still limited (server ACL source of truth) |
+| Группы | ✅ | Roles/invite/kick/leave + **ACL tests**; invite datetime-safe; **MLS Remove + серверный реестр leaf'ов** (kick/leave с любого устройства, E2E 21/21) |
 | Каналы | ✅❌ no public chanels | Private channels, Channel Key crypto, invite, admin publish ACL |
 | Web Push + PWA (web) | ✅ | VAPID, `push_subscriptions`, SW, manifest, deep-link `?chat=` — для **web-клиента** |
 | Reply / edit / delete | ✅ | `reply_to_id`, `edited_at`, soft-delete all/me + crypto-shred ciphertext, WS events |
@@ -327,7 +327,7 @@ Web + PWA остаётся как **третий** клиент (браузер)
 | Блок | Статус | Сделано | Осталось до production |
 |------|--------|---------|------------------------|
 | **A. Медиа E2EE + blur** | 🟢 hardening | thumb/w/h из payload валидируются (`media-safety.js`), hydrate retry ≤3 на frame, bounded 401 retry, лимит ciphertext, objectURL revoke, Node-тесты | Offload peer edge cases/UX; кэш расшифрованных медиа между полными рендерами; retry/resume загрузки; ручная проверка на реальном браузере |
-| **B. Группы / MLS** | 🟢 server-side | Welcome per-target + 2 сессии/F5, newest-first, kick-lockout, relay Commit/application ACL, history-key policy — тесты в `tests/test_mls_groups.py` | MLS Remove commit в WASM-клиенте (сейчас server ACL — source of truth); состояние группы после F5 на 2+ устройствах в браузере; admin UX; понятные ошибки лимита 50 |
+| **B. Группы / MLS** | 🟢 prod path | Welcome per-target + 2 сессии/F5, newest-first, kick-lockout, relay Commit/application ACL, history-key policy — тесты в `tests/test_mls_groups.py`. Leaf-реестр на сервере (`mls_group_members.leaf_index`), наименьший свободный leaf (OpenMLS переиспользует), Remove только при полной карте, kick/leave со 2-го устройства в браузере | Ручной мобильный прогон; конкурентные Add двух admin'ов (эпохи MLS) — вне текущего скоупа |
 | **C. Reactions / forward** | 🟢 polish | hydrate при открытии чата + stale prune, long-press cancel/click-suppress, forward-медиа пере-загружается в целевой чат, пустые пузыри убраны, API-регрессии | WS-sync регрессия reactions, picker UX, forward в каналы, ручной мобильный прогон |
 | **D. Stabilization** | ✅ закрыто 2026-12-04 | P0 code review: KP consume, tests/CI, async I/O, repo hygiene, migrations | P1/P2 tech debt (observability, type-check, split app.js, secret rotation docs) |
 
@@ -395,6 +395,13 @@ Web + PWA остаётся как **третий** клиент (браузер)
 > чата, long-press cancel/click-suppress, forward-медиа пере-загружается в
 > целевой чат. Подробности — `CHANGES-TXTs/CHANGES-sprint-e2-p0-2026-12-08.md`.
 
+> **2026-12-08 (E2-1 группы → production path):** серверный реестр leaf'ов
+> (`mls_group_members.leaf_index`, `GET /api/mls/group/{id}/leaves`,
+> `target_leaf_index` в Welcome), наименьший свободный leaf вместо `max+1`
+> (OpenMLS переиспользует освободившиеся), Remove только при полной карте,
+> kick/leave со второго устройства в браузере (E2E 21/21), лимит 50 в UI.
+> Changelog — `CHANGES-TXTs/CHANGES-e2-1-groups-2026-12-08.md`.
+
 ### Спринт E2.5 — stabilization gate (P0, code review 2026-12-04) — ✅ закрыт
 1. ✅ `/api/key_packages/consume` исправлен + regression tests.
 2. ✅ `tests/` (35) + CI восстановлены; ложные «passed» удалены.
@@ -424,7 +431,7 @@ Web + PWA остаётся как **третий** клиент (браузер)
 | OpenAPI | Выкл. по умолчанию (`ENABLE_DOCS=false`) — так и оставлять в проде |
 | REQUIRE_REDIS | В prod-compose `true` — rate-limit/auth fail-closed без Redis |
 | Sample secrets | `.env` шаблон: сменить `SECRET_KEY`, `POSTGRES_PASSWORD`, сгенерировать VAPID |
-| Тесты | ✅ 56 Python tests (`pytest -q`) + 8 frontend helper tests (`node --test tests/js/*.test.mjs`) + ruff/compileall/pip check в CI; in-memory SQLite, без Redis/HIBP/сети |
+| Тесты | ✅ 58 Python tests (`pytest -q`) + 8 frontend helper tests (`node --test tests/js/*.test.mjs`) + ruff/compileall/pip check в CI; in-memory SQLite, без Redis/HIBP/сети |
 | Media offload | Prod path: compose.storage + OPS_TOKEN + check_media_status.sh; ACL/Tailscale — на стороне деплоя |
 | Blocking I/O | ✅ hot paths/media maintenance/`webpush` вынесены из event loop; inert MLS bridge subprocess удалён |
 | Repo hygiene | ✅ runtime media/avatars в `.gitignore`/`.dockerignore`, deps pinned; ⚠️ каталог всё ещё не git-репозиторий |
@@ -453,7 +460,7 @@ type-check, secret rotation docs — см. `CODE_REVIEW.md`.
 **Клиенты (APK/exe) — последние**, при готовом сервере + web.
 
 **Tor не делаем.** Security baseline: httpOnly refresh, memory access, CSP,
-CORS, lifespan. Регрессии: `pytest -q` (56 passed) + `node --test tests/js/*.test.mjs` (8 passed) + `ruff check app tests`.
+CORS, lifespan. Регрессии: `pytest -q` (58 passed) + `node --test tests/js/*.test.mjs` (8 passed) + `ruff check app tests`.
 
 Sprint E2 (media/groups/reactions) — **hardening landed + базовые тесты**.
 Дальше: UI polish groups admin / MLS multi-device → P1 observability/frontend.

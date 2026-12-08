@@ -42,11 +42,17 @@ class MLSGroupMember(Base):
     __tablename__ = "mls_group_members"
     __table_args__ = (
         UniqueConstraint("mls_group_id", "user_id", name="uq_mls_group_member"),
+        # Один leaf MLS-дерева не может принадлежать двум участникам.
+        # NULL (ещё не известен) не участвует в ограничении и в Postgres, и в SQLite.
+        UniqueConstraint("mls_group_id", "leaf_index", name="uq_mls_group_leaf"),
     )
 
     id = Column(Integer, primary_key=True, index=True)
     mls_group_id = Column(Integer, ForeignKey("mls_groups.id", ondelete="CASCADE"), nullable=False, index=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    # Индекс leaf в MLS-дереве (0 = основатель). Нужен, чтобы Remove работал с
+    # любого устройства/админа, а не только с того, что добавляло участника.
+    leaf_index = Column(Integer, nullable=True)
     joined_at = Column(DateTime(timezone=True), server_default=func.now())
 
     group = relationship("MLSGroup", back_populates="members")

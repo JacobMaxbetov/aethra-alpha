@@ -4,7 +4,7 @@
  * Requires: running server on BASE, Redis for rate limits, Chromium.
  * Covers: 3-user group, F5, encrypted image, reactions, pins, TTL badge,
  * second device via recovery phrase, live MLS message on device 2, forward
- * with media re-upload, empty-bubble guard.
+ * with media re-upload, empty-bubble guard, kick/leave and group state after F5.
  */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -24,11 +24,13 @@ function step(name, ok = true, detail = '') {
 }
 
 const pageErrors = [];
+const consoleLogs = [];
 function wire(page, tag) {
   page.on('pageerror', (e) => {
     pageErrors.push(`[${tag}] ${e.message}`);
     console.log(`[${tag}] pageerror:`, e.message);
   });
+  page.on('console', (m) => consoleLogs.push(`[${tag}] ${m.text()}`));
 }
 
 async function register(page, username) {
@@ -274,6 +276,71 @@ async function waitForHydratedMedia(page, timeout = 30000) {
       }).length
     );
     step('no empty bubbles in rendered chat', emptyBubbles === 0, `count=${emptyBubbles}`);
+
+    // ---- kick from a second device (leaf registry) / leave / F5 ----
+    for (const p of [alice.page, bob.page, carol.page, bob2]) {
+      p.on('dialog', (d) => d.accept().catch(() => {}));
+    }
+
+    // Alice promotes Bob so Bob's second device (never added Carol) can kick.
+    await openChat(alice.page, groupName);
+    await alice.page.click('#chatActivePanel [data-act="openCurrentChatPeerProfile"]');
+    await alice.page.waitForSelector('#groupInfoModal:not(.hidden)', { timeout: 15000 });
+    const bobRow = alice.page.locator('#groupInfoMembers > div', { hasText: bob.username }).first();
+    await bobRow.locator('[data-act="setGroupMemberRole"][data-arg2="admin"]').click();
+    await bobRow.locator('[data-act="setGroupMemberRole"][data-arg2="member"]').waitFor({ timeout: 15000 });
+    await alice.page.click('#groupInfoModal [data-act="hideGroupInfoModal"]');
+
+    await bob2.reload();
+    await bob2.waitForSelector('#loginModal', { state: 'hidden' });
+    await bob2.waitForSelector('#cryptoBootOverlay', { state: 'hidden' }).catch(() => {});
+    await openChat(bob2, groupName);
+    await bob2.click('#chatActivePanel [data-act="openCurrentChatPeerProfile"]');
+    await bob2.waitForSelector('#groupInfoModal:not(.hidden)', { timeout: 15000 });
+    await bob2
+      .locator('#groupInfoMembers > div', { hasText: carol.username })
+      .first()
+      .locator('[data-act="kickGroupMember"]')
+      .click();
+    await carol.page.waitForFunction(
+      (n) => ![...document.querySelectorAll('#chatList .chat-item')].some((el) => el.textContent.includes(n)),
+      groupName,
+      { timeout: 30000 }
+    );
+    step('kick from second device: removed member loses the group');
+    step(
+      'kick from second device: MLS Remove commit relayed (server leaf registry)',
+      consoleLogs.some((l) => l.startsWith('[bob2]') && l.includes('MLS Remove commit'))
+    );
+
+    await bob2.click('#groupInfoModal [data-act="hideGroupInfoModal"]');
+    const afterKick = `after kick ${SUFFIX}`;
+    await sendText(alice.page, afterKick);
+    await waitForText(bob2, afterKick);
+    await waitForText(bob.page, afterKick);
+    step('kick: remaining members decrypt in the new MLS epoch');
+
+    // Leave from the second device too: self-Remove uses the same registry.
+    await bob2.click('#chatActivePanel [data-act="openCurrentChatPeerProfile"]');
+    await bob2.waitForSelector('#groupInfoModal:not(.hidden)', { timeout: 15000 });
+    await bob2.click('#groupLeaveBtn');
+    await bob2.waitForFunction(
+      (n) => ![...document.querySelectorAll('#chatList .chat-item')].some((el) => el.textContent.includes(n)),
+      groupName,
+      { timeout: 30000 }
+    );
+    step('leave from second device');
+
+    const afterLeave = `after leave ${SUFFIX}`;
+    await sendText(alice.page, afterLeave);
+    await waitForText(alice.page, afterLeave);
+
+    await alice.page.reload();
+    await alice.page.waitForSelector('#loginModal', { state: 'hidden' });
+    await alice.page.waitForSelector('#cryptoBootOverlay', { state: 'hidden' }).catch(() => {});
+    await openChat(alice.page, groupName);
+    await waitForText(alice.page, afterLeave);
+    step('group state consistent after kick, leave and F5');
   } finally {
     await browser.close();
   }

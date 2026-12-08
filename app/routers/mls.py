@@ -52,7 +52,7 @@ async def send_welcome_message(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
-    from app.models.mls import MLSWelcomeMessage, MLSGroup
+    from app.models.mls import MLSWelcomeMessage, MLSGroup, MLSGroupMember
 
     if not await mls_service.is_user_in_group(db, data.mls_group_id, current_user.id):
         raise HTTPException(403, "Доступ запрещён")
@@ -67,6 +67,29 @@ async def send_welcome_message(
     if group_pk is None:
         raise HTTPException(404, "MLS-группа не найдена")
 
+    # Leaf registry: store the slot OpenMLS assigned to the new member so that
+    # Remove works later from any admin device (not only the adder's).
+    if data.target_leaf_index is not None:
+        target_res = await db.execute(
+            select(MLSGroupMember).where(
+                MLSGroupMember.mls_group_id == group_pk,
+                MLSGroupMember.user_id == data.target_user_id,
+            )
+        )
+        target = target_res.scalar_one_or_none()
+        if target is None:
+            raise HTTPException(400, "target_user_id не является участником этой MLS-группы")
+        clash = await db.execute(
+            select(MLSGroupMember.id).where(
+                MLSGroupMember.mls_group_id == group_pk,
+                MLSGroupMember.leaf_index == int(data.target_leaf_index),
+                MLSGroupMember.user_id != data.target_user_id,
+            )
+        )
+        if clash.scalar_one_or_none() is not None:
+            raise HTTPException(409, "leaf_index уже занят другим участником")
+        target.leaf_index = int(data.target_leaf_index)
+
     welcome = MLSWelcomeMessage(
         mls_group_id=group_pk,
         target_user_id=data.target_user_id,
@@ -78,10 +101,11 @@ async def send_welcome_message(
     await db.refresh(welcome)
 
     log.info(
-        "MLS welcome #%s → user=%s group=%s",
+        "MLS welcome #%s → user=%s group=%s leaf=%s",
         welcome.id,
         data.target_user_id,
         data.mls_group_id,
+        data.target_leaf_index,
     )
     return {"status": "welcome_sent", "welcome_id": welcome.id}
 
@@ -123,6 +147,41 @@ async def get_welcome_messages(
         }
         for m in messages
     ]
+
+
+@router.get("/group/{mls_group_id}/leaves")
+async def get_group_leaves(
+    mls_group_id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    """Leaf registry of an MLS group (member-only).
+
+    Lets any member rebuild the userId → leaf map after F5 or on a second
+    device, so `propose_and_commit_remove` targets the right member. Leaf
+    indices are public tree metadata; no key material is exposed.
+    """
+    from app.models.mls import MLSGroup, MLSGroupMember
+
+    if not await mls_service.is_user_in_group(db, mls_group_id, current_user.id):
+        raise HTTPException(403, "Доступ запрещён")
+
+    rows = await db.execute(
+        select(MLSGroupMember.user_id, MLSGroupMember.leaf_index)
+        .join(MLSGroup, MLSGroup.id == MLSGroupMember.mls_group_id)
+        .where(
+            MLSGroup.mls_group_id == mls_group_id,
+            MLSGroupMember.leaf_index.is_not(None),
+        )
+        .order_by(MLSGroupMember.leaf_index)
+    )
+    return {
+        "mls_group_id": mls_group_id,
+        "leaves": [
+            {"user_id": int(uid), "leaf_index": int(leaf)}
+            for uid, leaf in rows.all()
+        ],
+    }
 
 
 @router.post("/group")
