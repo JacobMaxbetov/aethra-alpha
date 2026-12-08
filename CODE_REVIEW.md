@@ -237,6 +237,14 @@ once as a dedicated init job and make app startup only verify the head.
 
 #### M-5. Frontend is a single 8k-line file with many HTML sinks
 
+> **Status 2026-12-08: ✅ rendering hardened.** All 57 `innerHTML` assignments
+> were converted to DOM APIs/`textContent` (message bubbles, chat list, group &
+> channel rosters, blocked list, sessions, pins, reactions, forward picker,
+> search results, settings). One documented helper remains
+> (`_htmlToElement()`, `app.js:4644`) for HTML produced exclusively by
+> `buildMessageBodyHtml`/`groupSenderLabelHtml`, where every user value goes
+> through `escHtml()`. Splitting `app.js` into modules is still open.
+
 `app/static/app.js` is 8061 lines and contains 57 `innerHTML` assignments. Most
 interpolations are escaped (`escHtml`), but the pattern is fragile: one missed
 `sender`/filename/`thumb` path becomes stored XSS. The CSP (`script-src 'self'`)
@@ -348,7 +356,8 @@ Use the existing `aiosqlite`/in-memory Redis plan described in
 6. ✅ Make migrations fail-fast or a dedicated deploy step (M-4).
 7. 🟡 Add structured logging + request IDs + CI dependency audit (M-6, L-5:
    basic logging + pip check done, request IDs/metrics still open).
-8. ⏳ Split/sanitize the frontend rendering path (M-5).
+8. ✅ Harden the frontend rendering path (M-5: innerHTML → DOM APIs; split into
+   modules still open).
 
 ### P2 — when stabilizing the product
 9. Document secret rotation / token key strategy (M-8).

@@ -330,7 +330,7 @@ Web + PWA остаётся как **третий** клиент (браузер)
 - ✅ Reactions / forward / search / pins / disappearing
 - ✅ API-регрессии reactions/forward в восстановленном `tests/`
 - 🔄 **Текущая работа:** UI-полировка groups admin / MLS multi-device
-  - ✅ Сделано: 3 статических `innerHTML` в модалке участников группы заменены на `textContent`/DOM (`_setGroupInfoListStatus`); `setGroupMemberRole` теперь читает `detail` через `_apiDetail` (был пустой alert при массиве ошибок). Осталось: miembros-список через innerHTML (user content экранируется `escHtml`, но остаётся sink — кандидатура на DOM API).
+  - ✅ Сделано: 3 статических `innerHTML` в модалке участников группы заменены на `textContent`/DOM (`_setGroupInfoListStatus`); `setGroupMemberRole` теперь читает `detail` через `_apiDetail` (был пустой alert при массиве ошибок). Дальше: полный `innerHTML` hardening завершён (см. ниже).
 
 ### Спринт E2 — out of MVP (активный)
 1. Медиа E2EE + blur preview → production
@@ -372,7 +372,7 @@ Web + PWA остаётся как **третий** клиент (браузер)
 | Media offload | Prod path: compose.storage + OPS_TOKEN + check_media_status.sh; ACL/Tailscale — на стороне деплоя |
 | Blocking I/O | ✅ hot paths/media maintenance/`webpush` вынесены из event loop; inert MLS bridge subprocess удалён |
 | Repo hygiene | ✅ runtime media/avatars в `.gitignore`/`.dockerignore`, deps pinned; ⚠️ каталог всё ещё не git-репозиторий |
-| P1/P2 review | Frontend `innerHTML` hardening — прогресс (57→31 sinks: статические clearing-ы, chat header, voice bars, status ticks, attach strip, media retry spinner, username-check icons → DOM/`textContent`/`setLucideIcon`), request IDs/metrics, type-check, secret-rotation docs — открыты |
+| P1/P2 review | Frontend `innerHTML` hardening — ✅ закрыт: 57 sinks → 1 документированный `_htmlToElement()` (только для уже экранированного HTML из `buildMessageBodyHtml`/`groupSenderLabelHtml`); все user-content рендеры (сообщения, список чатов, участники групп/каналов, blocked-список, сессии, pins, reactions, forward, поиск) на DOM/`textContent`. Открыты: request IDs/metrics, type-check, secret-rotation docs |
 | Tailwind rebuild | После смены классов UI: `npx tailwindcss -c … -o app/static/aethra-tailwind.css --minify` |
 
 ---

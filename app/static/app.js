@@ -540,26 +540,23 @@
         if (window.lucide) lucide.createIcons();
     }
 
-    function statusTicksHtml(status, chatId) {
-        // Channels: no delivery/read ticks (broadcast)
+    /** Создать элемент статуса сообщения через DOM (без innerHTML). */
+    function buildStatusEl(status, chatId) {
         const cid = chatId != null ? chatId : selectedChatId;
         const ch = (typeof chats !== 'undefined' ? chats : []).find(c => Number(c.id) === Number(cid));
-        if (ch && ch.chat_type === 'channel') return '';
-        // pending | queued | sending | sent | delivered | read | failed
+        if (ch && ch.chat_type === 'channel') return null;
         const s = (status || 'sent').toLowerCase();
-        if (s === 'pending' || s === 'queued' || s === 'sending') {
-            return `<span class="msg-status msg-status-pending" title="Ожидает отправки">◷</span>`;
-        }
-        if (s === 'failed') {
-            return `<span class="msg-status msg-status-failed" title="Ошибка отправки — нажмите, чтобы повторить">!</span>`;
-        }
-        if (s === 'read') {
-            return `<span class="msg-status msg-status-read" title="Прочитано">✓✓</span>`;
-        }
-        if (s === 'delivered') {
-            return `<span class="msg-status msg-status-delivered" title="Доставлено">✓✓</span>`;
-        }
-        return `<span class="msg-status msg-status-sent" title="Отправлено">✓</span>`;
+        let cls, title, text;
+        if (s === 'pending' || s === 'queued' || s === 'sending') { cls = 'msg-status msg-status-pending'; title = 'Ожидает отправки'; text = '◷'; }
+        else if (s === 'failed') { cls = 'msg-status msg-status-failed'; title = 'Ошибка отправки — нажмите, чтобы повторить'; text = '!'; }
+        else if (s === 'read') { cls = 'msg-status msg-status-read'; title = 'Прочитано'; text = '✓✓'; }
+        else if (s === 'delivered') { cls = 'msg-status msg-status-delivered'; title = 'Доставлено'; text = '✓✓'; }
+        else { cls = 'msg-status msg-status-sent'; title = 'Отправлено'; text = '✓'; }
+        const el = document.createElement('span');
+        el.className = cls;
+        el.title = title;
+        el.textContent = text;
+        return el;
     }
 
     function updateMessageStatusUi(messageId, status) {
@@ -1102,10 +1099,18 @@
     function showRecoveryPhraseModal(mnemonic) {
         return new Promise((resolve) => {
             const words = mnemonic.split(' ');
-            document.getElementById('recoveryPhraseWords').innerHTML = words
-                .map((w, i) => `<div class="bg-[#1e2937] rounded-xl px-3 py-2 text-sm">
-                        <span class="text-gray-500 mr-1">${i + 1}.</span>${w}</div>`)
-                .join('');
+            const wordsBox = document.getElementById('recoveryPhraseWords');
+            wordsBox.textContent = '';
+            words.forEach((w, i) => {
+                const chip = document.createElement('div');
+                chip.className = 'bg-[#1e2937] rounded-xl px-3 py-2 text-sm';
+                const num = document.createElement('span');
+                num.className = 'text-gray-500 mr-1';
+                num.textContent = `${i + 1}.`;
+                chip.appendChild(num);
+                chip.appendChild(document.createTextNode(w));
+                wordsBox.appendChild(chip);
+            });
             const checkbox = document.getElementById('recoveryPhraseSavedCheckbox');
             const confirmBtn = document.getElementById('recoveryPhraseConfirmBtn');
             checkbox.checked = false;
@@ -2429,46 +2434,89 @@
         const container = document.getElementById('chatList');
         if (!container) return;
         if (chats.length === 0) {
-            container.textContent = 'Чатов пока нет';
-            container.className = 'text-center text-gray-500 mt-10';
+            container.textContent = '';
+            const empty = document.createElement('p');
+            empty.className = 'text-center text-gray-500 mt-10';
+            empty.textContent = 'Чатов пока нет';
+            container.appendChild(empty);
             return;
         }
 
-        const html = chats.map(chat => {
+        const fragment = document.createDocumentFragment();
+        for (const chat of chats) {
             const unread = unreadByChat[chat.id] || 0;
             const prev = chatPreview[chat.id];
-            const sub = prev
-                ? `<p class="text-xs text-slate-400 truncate">${escHtml(prev.text)}</p>`
-                : (chat.mls_group_id
-                    ? `<span class="text-xs text-emerald-400">🔒 E2EE</span>`
-                    : `<span class="text-xs text-amber-400">⚠️ legacy</span>`);
-            const badge = unread > 0
-                ? `<span class="ml-2 shrink-0 min-w-[1.25rem] h-5 px-1.5 rounded-full bg-blue-500 text-[11px] font-semibold flex items-center justify-center">${unread > 99 ? '99+' : unread}</span>`
-                : '';
             const isGroup = chat.chat_type === 'group';
-            const isChannel = chat.chat_type === 'channel';
             const avCls = isGroup
               ? 'from-violet-500 to-fuchsia-600 rounded-2xl'
               : 'from-blue-500 to-indigo-600 rounded-full';
-            const memberHint = isGroup
-              ? `<p class="text-[11px] text-slate-500">${(chat.participants || []).length} уч.</p>`
-              : '';
-            return `
-            <div data-act="selectChat" data-arg="${chat.id}" data-evt="click" class="chat-item p-3 mx-2 rounded-2xl cursor-pointer flex gap-3 items-center ${selectedChatId === chat.id ? 'bg-[#1e2937]' : 'hover:bg-[#1e2937]'}">
-                <div class="w-11 h-11 bg-gradient-to-br ${avCls} flex items-center justify-center font-semibold text-lg flex-shrink-0 relative">
-                    ${chat.name ? escHtml(chat.name[0].toUpperCase()) : (isGroup ? 'G' : '#')}
-                </div>
-                <div class="flex-1 min-w-0">
-                    <div class="flex items-center justify-between gap-2">
-                      <p class="font-medium truncate">${chat.name ? escHtml(chat.name) : `Чат #${chat.id}`}${isGroup ? ' <span class="text-[10px] text-violet-300/80 font-normal">группа</span>' : ''}</p>
-                      ${badge}
-                    </div>
-                    ${sub}
-                    ${memberHint}
-                </div>
-            </div>`;
-        }).join('');
-        container.innerHTML = html;
+
+            const item = document.createElement('div');
+            item.dataset.act = 'selectChat';
+            item.dataset.arg = String(chat.id);
+            item.dataset.evt = 'click';
+            item.className = `chat-item p-3 mx-2 rounded-2xl cursor-pointer flex gap-3 items-center ${selectedChatId === chat.id ? 'bg-[#1e2937]' : 'hover:bg-[#1e2937]'}`;
+
+            // Аватар (инициал — экранируется)
+            const av = document.createElement('div');
+            av.className = `w-11 h-11 bg-gradient-to-br ${avCls} flex items-center justify-center font-semibold text-lg flex-shrink-0 relative`;
+            av.textContent = chat.name ? chat.name[0].toUpperCase() : (isGroup ? 'G' : '#');
+            item.appendChild(av);
+
+            // Колонка информации
+            const info = document.createElement('div');
+            info.className = 'flex-1 min-w-0';
+
+            // Шапка: имя + бейдж непрочитанных
+            const header = document.createElement('div');
+            header.className = 'flex items-center justify-between gap-2';
+            const nameP = document.createElement('p');
+            nameP.className = 'font-medium truncate';
+            const nameText = chat.name ? chat.name : `Чат #${chat.id}`;
+            nameP.textContent = nameText;
+            if (chat.name && isGroup) {
+                nameP.appendChild(document.createTextNode(' '));
+                const grp = document.createElement('span');
+                grp.className = 'text-[10px] text-violet-300/80 font-normal';
+                grp.textContent = 'группа';
+                nameP.appendChild(grp);
+            }
+            header.appendChild(nameP);
+
+            if (unread > 0) {
+                const badge = document.createElement('span');
+                badge.className = 'ml-2 shrink-0 min-w-[1.25rem] h-5 px-1.5 rounded-full bg-blue-500 text-[11px] font-semibold flex items-center justify-center';
+                badge.textContent = unread > 99 ? '99+' : String(unread);
+                header.appendChild(badge);
+            }
+            info.appendChild(header);
+
+            // Подзаголовок: превью последнего сообщения или пометка E2EE/legacy
+            if (prev) {
+                const sub = document.createElement('p');
+                sub.className = 'text-xs text-slate-400 truncate';
+                sub.textContent = prev.text;
+                info.appendChild(sub);
+            } else {
+                const sub = document.createElement('span');
+                sub.className = isGroup ? 'text-xs text-emerald-400' : 'text-xs text-amber-400';
+                sub.textContent = isGroup ? '🔒 E2EE' : '⚠️ legacy';
+                info.appendChild(sub);
+            }
+
+            // Подсказка количества участников группы
+            if (isGroup) {
+                const hint = document.createElement('p');
+                hint.className = 'text-[11px] text-slate-500';
+                hint.textContent = `${(chat.participants || []).length} уч.`;
+                info.appendChild(hint);
+            }
+
+            item.appendChild(info);
+            fragment.appendChild(item);
+        }
+        container.textContent = '';
+        container.appendChild(fragment);
     }
 
     // ==================== MLS PROVISIONING ====================
@@ -3249,15 +3297,33 @@
             return;
         }
         strip.classList.remove('hidden');
-        strip.innerHTML = pendingAttachments.map((a, i) => {
+        strip.textContent = '';
+        pendingAttachments.forEach((a, i) => {
+            const chip = document.createElement('div');
+            chip.className = 'attach-chip';
             if (a.kind === 'image') {
-                return `<div class="attach-chip"><img src="${a.objectUrl}" alt=""><span class="rm" data-act="removePendingAttachment" data-arg="${i}" data-evt="click">×</span></div>`;
+                const img = document.createElement('img');
+                img.src = a.objectUrl;
+                img.alt = '';
+                chip.appendChild(img);
+            } else if (a.kind === 'video') {
+                const v = document.createElement('video');
+                v.src = a.objectUrl;
+                v.muted = true;
+                chip.appendChild(v);
+            } else {
+                chip.className += ' flex items-center justify-center text-[10px] text-slate-300 p-1 text-center';
+                chip.appendChild(document.createTextNode(a.file.name.slice(0, 18)));
             }
-            if (a.kind === 'video') {
-                return `<div class="attach-chip"><video src="${a.objectUrl}" muted></video><span class="rm" data-act="removePendingAttachment" data-arg="${i}" data-evt="click">×</span></div>`;
-            }
-            return `<div class="attach-chip flex items-center justify-center text-[10px] text-slate-300 p-1 text-center">${escHtml(a.file.name.slice(0, 18))}<span class="rm" data-act="removePendingAttachment" data-arg="${i}" data-evt="click">×</span></div>`;
-        }).join('');
+            const rm = document.createElement('span');
+            rm.className = 'rm';
+            rm.dataset.act = 'removePendingAttachment';
+            rm.dataset.arg = String(i);
+            rm.dataset.evt = 'click';
+            rm.textContent = '×';
+            chip.appendChild(rm);
+            strip.appendChild(chip);
+        });
     }
 
     function buildReplyQuoteHtml(content) {
@@ -4569,6 +4635,19 @@ function _localAvatarDataUrl(letter) {
     return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
 }
 
+/**
+ * Разобрать HTML-строку в первый элемент.
+ * ТОЛЬКО для HTML, собранного внутренними билдерами (buildMessageBodyHtml,
+ * groupSenderLabelHtml), где весь пользовательский контент проходит escHtml().
+ * Для любого нового контента использовать DOM API/textContent напрямую.
+ */
+function _htmlToElement(html) {
+    if (!html) return null;
+    const tmp = document.createElement('template');
+    tmp.innerHTML = String(html).trim();
+    return tmp.content.firstElementChild;
+}
+
 function escHtml(str) {
     if (str == null) return '';
     return String(str)
@@ -4599,9 +4678,10 @@ function escHtml(str) {
 async function renderMessages(messages) {
     const container = document.getElementById('messagesContainer');
 
-    // Накапливаем HTML строкой — одна запись в DOM в конце (O(n) вместо O(n²))
+    // Накапливаем элементы в DocumentFragment — одна запись в DOM в конце (O(n) вместо O(n²)),
+    // без innerHTML: защита от stored XSS даже если где-то забудут escHtml().
     const contentByMsgId = {};
-    const parts = [];
+    const fragment = document.createDocumentFragment();
     messagesMap = {};
 
     for (const msg of messages) {
@@ -4628,25 +4708,47 @@ async function renderMessages(messages) {
             ? `<div class="message-text">${escHtml(displayText)}</div>`
             : buildMessageBodyHtml(content, msg.id);
 
-        const statusHTML = isMine ? statusTicksHtml(msg.status || 'sent', msg.chat_id || selectedChatId) : '';
-        const editedMark = (!msg.is_deleted && msg.edited_at) ? `<span class="text-[10px] text-slate-500 ml-1">изм.</span>` : '';
+        const editedMark = (!msg.is_deleted && msg.edited_at) ? '<span class="text-[10px] text-slate-500 ml-1">изм.</span>' : '';
         const senderLabel = groupSenderLabelHtml(msg.from_user_id || msg.from_user, isMine);
 
-        parts.push(`
-            <div class="flex ${isMine ? 'justify-end' : 'justify-start'} mb-4" data-message-id="${msg.id}"${msg.client_msg_id ? ` data-client-msg-id="${msg.client_msg_id}"` : ''}>
-                <div class="${isMine ? 'bubble-me' : 'bubble-other'}${content && content.media ? ' bubble-media' : ''}">
-                    ${senderLabel}${bodyHtml}
-                    <div class="bubble-time">
-                        ${date}
-                        ${editedMark}
-                        ${statusHTML}
-                    </div>
-                </div>
-            </div>
-        `);
+        const div = document.createElement('div');
+        div.className = `flex ${isMine ? 'justify-end' : 'justify-start'} mb-4`;
+        div.setAttribute('data-message-id', msg.id);
+        if (msg.client_msg_id) div.setAttribute('data-client-msg-id', msg.client_msg_id);
+
+        const bubble = document.createElement('div');
+        bubble.className = `${isMine ? 'bubble-me' : 'bubble-other'}${content && content.media ? ' bubble-media' : ''}`;
+
+        // Sender label (group only) — уже escHtml() внутри groupSenderLabelHtml
+        if (senderLabel) {
+            const el = _htmlToElement(senderLabel);
+            if (el) bubble.appendChild(el);
+        }
+
+        // Тело сообщения (текст + медиа) — уже escHtml() внутри buildMessageBodyHtml
+        const bodyEl = _htmlToElement(bodyHtml);
+        if (bodyEl) bubble.appendChild(bodyEl);
+
+        // Время + пометка редактирования + статус — только DOM
+        const timeDiv = document.createElement('div');
+        timeDiv.className = 'bubble-time';
+        timeDiv.textContent = date;
+        if (typeof editedMark !== 'undefined' && editedMark) {
+            const em = document.createElement('span');
+            em.className = 'text-[10px] text-slate-500 ml-1';
+            em.textContent = 'изм.';
+            timeDiv.appendChild(em);
+        }
+        const statusEl = buildStatusEl(msg.status || 'sent', msg.chat_id || selectedChatId);
+        if (statusEl) timeDiv.appendChild(statusEl);
+
+        bubble.appendChild(timeDiv);
+        div.appendChild(bubble);
+        fragment.appendChild(div);
     }
 
-    container.innerHTML = parts.join('');
+    container.textContent = '';
+    container.appendChild(fragment);
     scrollMessagesToEnd(true);
     container.scrollTop = container.scrollHeight;
         await hydrateMediaIn(container, contentByMsgId);
@@ -4728,24 +4830,42 @@ async function renderNewMessage(msg) {
             ? `<div class="message-text">${escHtml(displayText)}</div>`
             : buildMessageBodyHtml(content, messageId);
     }
-    const statusHTML = isMine ? statusTicksHtml(msg.status || 'sent', msg.chat_id || selectedChatId) : '';
-    const editedMark = (!msg.is_deleted && msg.edited_at) ? `<span class="text-[10px] text-slate-500 ml-1">изм.</span>` : '';
+    const editedMark = (!msg.is_deleted && msg.edited_at) ? '<span class="text-[10px] text-slate-500 ml-1">изм.</span>' : '';
     const senderLabel = groupSenderLabelHtml(msg.from_user || msg.from_user_id, isMine);
 
     const div = document.createElement('div');
     div.className = `flex ${isMine ? 'justify-end' : 'justify-start'} mb-4`;
     div.setAttribute('data-message-id', messageId);
     if (msg.client_msg_id) div.setAttribute('data-client-msg-id', msg.client_msg_id);
-    div.innerHTML = `
-        <div class="${isMine ? 'bubble-me' : 'bubble-other'}${content && content.media ? ' bubble-media' : ''}">
-            ${senderLabel}${bodyHtml}
-            <div class="bubble-time">
-                ${date}
-                ${typeof editedMark !== 'undefined' ? editedMark : ''}
-                ${statusHTML}
-            </div>
-        </div>
-    `;
+
+    const bubble = document.createElement('div');
+    bubble.className = `${isMine ? 'bubble-me' : 'bubble-other'}${content && content.media ? ' bubble-media' : ''}`;
+
+    // Sender label (group only) — уже escHtml() внутри groupSenderLabelHtml
+    if (senderLabel) {
+        const el = _htmlToElement(senderLabel);
+        if (el) bubble.appendChild(el);
+    }
+
+    // Тело сообщения (текст + медиа) — уже escHtml() внутри buildMessageBodyHtml
+    const bodyEl = _htmlToElement(bodyHtml);
+    if (bodyEl) bubble.appendChild(bodyEl);
+
+    // Время + пометка редактирования + статус — только DOM
+    const timeDiv = document.createElement('div');
+    timeDiv.className = 'bubble-time';
+    timeDiv.textContent = date;
+    if (typeof editedMark !== 'undefined' && editedMark) {
+        const em = document.createElement('span');
+        em.className = 'text-[10px] text-slate-500 ml-1';
+        em.textContent = 'изм.';
+        timeDiv.appendChild(em);
+    }
+    const statusEl = buildStatusEl(msg.status || 'sent', msg.chat_id || selectedChatId);
+    if (statusEl) timeDiv.appendChild(statusEl);
+
+    bubble.appendChild(timeDiv);
+    div.appendChild(bubble);
     container.appendChild(div);
     container.scrollTop = container.scrollHeight;
     // Read receipt = просто факт отрисовки чужого сообщения
@@ -4796,15 +4916,28 @@ async function renderNewMessage(msg) {
     function renderNcGroupChips() {
       const box = document.getElementById('ncGroupMembers');
       if (!box) return;
+      box.textContent = '';
       if (!_ncGroupMembers.length) {
-        box.innerHTML = '<span class="text-xs text-slate-500">Добавьте участников поиском</span>';
+        const span = document.createElement('span');
+        span.className = 'text-xs text-slate-500';
+        span.textContent = 'Добавьте участников поиском';
+        box.appendChild(span);
         return;
       }
-      box.innerHTML = _ncGroupMembers.map(u => `
-        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#1e2937] border border-slate-700 text-xs">
-          @${escHtml(u.username)}
-          <button type="button" class="text-slate-400 hover:text-red-400" data-act="removeNcGroupMember" data-arg="${u.id}" data-evt="click">×</button>
-        </span>`).join('');
+      for (const u of _ncGroupMembers) {
+        const chip = document.createElement('span');
+        chip.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#1e2937] border border-slate-700 text-xs';
+        chip.appendChild(document.createTextNode('@' + (u.username || '') + ' '));
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'text-slate-400 hover:text-red-400';
+        btn.dataset.act = 'removeNcGroupMember';
+        btn.dataset.arg = String(u.id);
+        btn.dataset.evt = 'click';
+        btn.textContent = '×';
+        chip.appendChild(btn);
+        box.appendChild(chip);
+      }
     }
 
     function removeNcGroupMember(id) {
@@ -4931,18 +5064,46 @@ async function renderNewMessage(msg) {
           const letter = (user.full_name || user.username || '?')[0].toUpperCase();
           if (result) {
             result.classList.remove('hidden');
-            const action = _ncMode === 'group'
-              ? `<button type="button" data-act="addResolvedToGroup" data-evt="click" class="ml-auto shrink-0 px-3 py-1.5 rounded-xl bg-blue-600/20 text-blue-300 text-xs font-semibold">Добавить</button>`
-              : `<i data-lucide="check-circle-2" class="w-5 h-5 ml-auto shrink-0 text-emerald-400"></i>`;
-            result.innerHTML = `
-              <div class="flex items-center gap-3 bg-[#1e2937] rounded-2xl p-3 border border-slate-700">
-                <div class="w-11 h-11 rounded-2xl bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center font-semibold shrink-0">${letter}</div>
-                <div class="min-w-0">
-                  <p class="font-medium text-sm truncate">${escHtml(user.full_name || user.username)}</p>
-                  <p class="text-slate-500 font-mono-id text-xs">@${escHtml(user.username)}</p>
-                </div>
-                ${action}
-              </div>`;
+            result.textContent = '';
+            const card = document.createElement('div');
+            card.className = 'flex items-center gap-3 bg-[#1e2937] rounded-2xl p-3 border border-slate-700';
+
+            const av = document.createElement('div');
+            av.className = 'w-11 h-11 rounded-2xl bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center font-semibold shrink-0';
+            av.textContent = letter;
+            card.appendChild(av);
+
+            const info = document.createElement('div');
+            info.className = 'min-w-0';
+            const nameP = document.createElement('p');
+            nameP.className = 'font-medium text-sm truncate';
+            nameP.textContent = user.full_name || user.username;
+            const userP = document.createElement('p');
+            userP.className = 'text-slate-500 font-mono-id text-xs';
+            userP.textContent = '@' + user.username;
+            info.appendChild(nameP);
+            info.appendChild(userP);
+            card.appendChild(info);
+
+            const actionWrap = document.createElement('div');
+            actionWrap.className = 'ml-auto shrink-0';
+            if (_ncMode === 'group') {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.dataset.act = 'addResolvedToGroup';
+                btn.dataset.evt = 'click';
+                btn.className = 'px-3 py-1.5 rounded-xl bg-blue-600/20 text-blue-300 text-xs font-semibold';
+                btn.textContent = 'Добавить';
+                actionWrap.appendChild(btn);
+            } else {
+                const i = document.createElement('i');
+                i.dataset.lucide = 'check-circle-2';
+                i.className = 'w-5 h-5 ml-auto shrink-0 text-emerald-400';
+                actionWrap.appendChild(i);
+            }
+            card.appendChild(actionWrap);
+
+            result.appendChild(card);
             if (window.lucide) lucide.createIcons();
           }
           if (hint) {
@@ -5158,41 +5319,102 @@ async function renderNewMessage(msg) {
         const members = await res.json();
         for (const m of members) cacheUserBrief(m);
         if (list) {
-          list.innerHTML = members.map(m => {
-            const isSelf = Number(m.id) === Number(currentUserId);
-            const isMemAdmin = m.is_admin || m.role === 'admin';
-            const kickBtn = (isAdmin && !isSelf)
-              ? `<button type="button" data-act="kickGroupMember" data-arg="${m.id}" data-evt="click" class="text-[11px] px-2 py-1 rounded-lg bg-red-500/10 text-red-400 hover:bg-red-500/20">Искл.</button>`
-              : '';
-            let roleBtn = '';
-            if (isAdmin && !isSelf) {
-              if (isMemAdmin) {
-                roleBtn = `<button type="button" data-act="setGroupMemberRole" data-arg="${m.id}" data-arg2="member" data-evt="click" class="text-[11px] px-2 py-1 rounded-lg bg-slate-700/50 text-slate-300 hover:bg-slate-700">Снять админ</button>`;
-              } else {
-                roleBtn = `<button type="button" data-act="setGroupMemberRole" data-arg="${m.id}" data-arg2="admin" data-evt="click" class="text-[11px] px-2 py-1 rounded-lg bg-amber-500/10 text-amber-300 hover:bg-amber-500/20">Админ</button>`;
-              }
+            list.textContent = '';
+            for (const m of members) {
+                const isSelf = Number(m.id) === Number(currentUserId);
+                const isMemAdmin = m.is_admin || m.role === 'admin';
+
+                const item = document.createElement('div');
+                item.className = 'flex items-center gap-3 py-2.5 border-b border-slate-800/80 last:border-0';
+
+                // Аватар
+                const av = (typeof safeAvatarUrl === 'function' && m.avatar_url) ? safeAvatarUrl(m.avatar_url) : null;
+                if (av) {
+                    const img = document.createElement('img');
+                    img.src = av;
+                    img.alt = '';
+                    img.className = 'w-9 h-9 rounded-xl object-cover shrink-0';
+                    item.appendChild(img);
+                } else {
+                    const div = document.createElement('div');
+                    div.className = 'w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500 to-blue-600 flex items-center justify-center text-sm font-semibold shrink-0';
+                    div.textContent = (m.full_name || m.username || '?')[0].toUpperCase();
+                    item.appendChild(div);
+                }
+
+                // Информация
+                const info = document.createElement('div');
+                info.className = 'min-w-0 flex-1';
+                const nameP = document.createElement('p');
+                nameP.className = 'text-sm font-medium truncate';
+                nameP.textContent = m.full_name || m.username;
+                const userP = document.createElement('p');
+                userP.className = 'text-xs text-slate-500 font-mono';
+                userP.textContent = '@' + m.username;
+                info.appendChild(nameP);
+                info.appendChild(userP);
+                item.appendChild(info);
+
+                // Действия (бейджи + кнопки ролей/кика)
+                const actions = document.createElement('div');
+                actions.className = 'flex flex-col items-end gap-1 shrink-0';
+
+                const badges = document.createElement('div');
+                badges.className = 'flex gap-1';
+                if (isSelf) {
+                    const b = document.createElement('span');
+                    b.className = 'text-[10px] px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-300';
+                    b.textContent = 'вы';
+                    badges.appendChild(b);
+                }
+                if (isMemAdmin) {
+                    const b = document.createElement('span');
+                    b.className = 'text-[10px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300';
+                    b.textContent = 'админ';
+                    badges.appendChild(b);
+                }
+                actions.appendChild(badges);
+
+                const btns = document.createElement('div');
+                btns.className = 'flex gap-1';
+                if (isAdmin && !isSelf) {
+                    if (isMemAdmin) {
+                        const btn = document.createElement('button');
+                        btn.type = 'button';
+                        btn.dataset.act = 'setGroupMemberRole';
+                        btn.dataset.arg = String(m.id);
+                        btn.dataset.arg2 = 'member';
+                        btn.dataset.evt = 'click';
+                        btn.className = 'text-[11px] px-2 py-1 rounded-lg bg-slate-700/50 text-slate-300 hover:bg-slate-700';
+                        btn.textContent = 'Снять админ';
+                        btns.appendChild(btn);
+                    } else {
+                        const btn = document.createElement('button');
+                        btn.type = 'button';
+                        btn.dataset.act = 'setGroupMemberRole';
+                        btn.dataset.arg = String(m.id);
+                        btn.dataset.arg2 = 'admin';
+                        btn.dataset.evt = 'click';
+                        btn.className = 'text-[11px] px-2 py-1 rounded-lg bg-amber-500/10 text-amber-300 hover:bg-amber-500/20';
+                        btn.textContent = 'Админ';
+                        btns.appendChild(btn);
+                    }
+                }
+                if (isAdmin && !isSelf) {
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.dataset.act = 'kickGroupMember';
+                    btn.dataset.arg = String(m.id);
+                    btn.dataset.evt = 'click';
+                    btn.className = 'text-[11px] px-2 py-1 rounded-lg bg-red-500/10 text-red-400 hover:bg-red-500/20';
+                    btn.textContent = 'Искл.';
+                    btns.appendChild(btn);
+                }
+                actions.appendChild(btns);
+                item.appendChild(actions);
+
+                list.appendChild(item);
             }
-            const av = (typeof safeAvatarUrl === 'function' && m.avatar_url) ? safeAvatarUrl(m.avatar_url) : null;
-            const avHtml = av
-              ? `<img src="${escHtml(av)}" alt="" class="w-9 h-9 rounded-xl object-cover shrink-0">`
-              : `<div class="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500 to-blue-600 flex items-center justify-center text-sm font-semibold shrink-0">${escHtml((m.full_name || m.username || '?')[0].toUpperCase())}</div>`;
-            const badges = [
-              isSelf ? '<span class="text-[10px] px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-300">вы</span>' : '',
-              isMemAdmin ? '<span class="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300">админ</span>' : '',
-            ].filter(Boolean).join('');
-            return `
-            <div class="flex items-center gap-3 py-2.5 border-b border-slate-800/80 last:border-0">
-              ${avHtml}
-              <div class="min-w-0 flex-1">
-                <p class="text-sm font-medium truncate">${escHtml(m.full_name || m.username)}</p>
-                <p class="text-xs text-slate-500 font-mono">@${escHtml(m.username)}</p>
-              </div>
-              <div class="flex flex-col items-end gap-1 shrink-0">
-                <div class="flex gap-1">${badges}</div>
-                <div class="flex gap-1">${roleBtn}${kickBtn}</div>
-              </div>
-            </div>`;
-          }).join('');
         }
         const n = members.length;
         const word = n === 1 ? 'участник' : (n > 1 && n < 5 ? 'участника' : 'участников');
@@ -5713,7 +5935,13 @@ function setGroupStatusHeader(chat) {
       if (renameIn) renameIn.value = chat?.name || '';
       const descIn = document.getElementById('channelDescInput');
       if (descIn) descIn.value = chat?.description || '';
-      if (membersBox) membersBox.innerHTML = '<p class="text-slate-500 text-xs">Загрузка…</p>';
+      if (membersBox) {
+        membersBox.textContent = '';
+        const loading = document.createElement('p');
+        loading.className = 'text-slate-500 text-xs';
+        loading.textContent = 'Загрузка…';
+        membersBox.appendChild(loading);
+      }
       document.getElementById('channelInfoModal')?.classList.remove('hidden');
       // key version (admin)
       try {
@@ -5737,41 +5965,93 @@ function setGroupStatusHeader(chat) {
             if (b.role === 'admin' && a.role !== 'admin') return 1;
             return String(a.username || '').localeCompare(String(b.username || ''));
           });
-          const head = `<div class="flex items-center justify-between mb-2">
-            <span class="text-xs font-semibold text-slate-400 uppercase tracking-wide">Подписчики · ${sorted.length}</span>
-          </div>`;
-          membersBox.innerHTML = head + (sorted.map(m => {
+          membersBox.textContent = '';
+
+          const head = document.createElement('div');
+          head.className = 'flex items-center justify-between mb-2';
+          const headSpan = document.createElement('span');
+          headSpan.className = 'text-xs font-semibold text-slate-400 uppercase tracking-wide';
+          headSpan.textContent = `Подписчики · ${sorted.length}`;
+          head.appendChild(headSpan);
+          membersBox.appendChild(head);
+
+          if (!sorted.length) {
+            const empty = document.createElement('p');
+            empty.className = 'text-slate-500 text-xs';
+            empty.textContent = 'Пусто';
+            membersBox.appendChild(empty);
+          }
+
+          for (const m of sorted) {
             const isSelf = Number(m.id) === Number(currentUserId);
             const isAdm = m.role === 'admin';
-            const letter = escHtml((m.username || m.full_name || '?').charAt(0).toUpperCase());
-            const name = escHtml(m.full_name || m.username || `User ${m.id}`);
-            const uname = escHtml(m.username || '');
-            const badge = isAdm
-              ? '<span class="text-[10px] px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-300 font-medium">admin</span>'
-              : '<span class="text-[10px] px-1.5 py-0.5 rounded-md bg-slate-700/60 text-slate-400">member</span>';
-            let actions = '';
+
+            const row = document.createElement('div');
+            row.className = 'flex items-center gap-2.5 py-2 border-b border-slate-800/70';
+
+            const av = document.createElement('div');
+            av.className = 'w-8 h-8 rounded-xl bg-gradient-to-br from-amber-500/80 to-orange-600 flex items-center justify-center text-xs font-semibold shrink-0';
+            av.textContent = (m.username || m.full_name || '?').charAt(0).toUpperCase();
+            row.appendChild(av);
+
+            const info = document.createElement('div');
+            info.className = 'min-w-0 flex-1';
+            const nameRow = document.createElement('div');
+            nameRow.className = 'flex items-center gap-1.5 truncate';
+            const nameSpan = document.createElement('span');
+            nameSpan.className = 'font-medium text-slate-200 truncate';
+            nameSpan.textContent = m.full_name || m.username || `User ${m.id}`;
+            const badge = document.createElement('span');
+            badge.className = isAdm
+              ? 'text-[10px] px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-300 font-medium'
+              : 'text-[10px] px-1.5 py-0.5 rounded-md bg-slate-700/60 text-slate-400';
+            badge.textContent = isAdm ? 'admin' : 'member';
+            nameRow.appendChild(nameSpan);
+            nameRow.appendChild(badge);
+            const uname = document.createElement('div');
+            uname.className = 'text-[11px] text-slate-500 truncate';
+            uname.textContent = '@' + (m.username || '');
+            info.appendChild(nameRow);
+            info.appendChild(uname);
+            row.appendChild(info);
+
+            const actions = document.createElement('div');
+            actions.className = 'flex items-center gap-1 shrink-0';
             if (isAdmin && !isSelf) {
+              const mkBtn = (act, cls, text) => {
+                const b = document.createElement('button');
+                b.type = 'button';
+                b.className = cls;
+                b.dataset.act = act;
+                b.dataset.arg = String(m.id);
+                b.dataset.evt = 'click';
+                b.textContent = text;
+                return b;
+              };
               if (isAdm) {
-                actions += `<button type="button" class="text-[11px] px-2 py-1 rounded-lg bg-slate-700/50 text-slate-300 hover:bg-slate-700" data-act="demoteChannelMember" data-arg="${m.id}" data-evt="click">Снять админ</button>`;
+                actions.appendChild(mkBtn('demoteChannelMember', 'text-[11px] px-2 py-1 rounded-lg bg-slate-700/50 text-slate-300 hover:bg-slate-700', 'Снять админ'));
               } else {
-                actions += `<button type="button" class="text-[11px] px-2 py-1 rounded-lg bg-amber-500/10 text-amber-300 hover:bg-amber-500/20" data-act="promoteChannelMember" data-arg="${m.id}" data-evt="click">Админ</button>`;
+                actions.appendChild(mkBtn('promoteChannelMember', 'text-[11px] px-2 py-1 rounded-lg bg-amber-500/10 text-amber-300 hover:bg-amber-500/20', 'Админ'));
               }
-              actions += `<button type="button" class="text-[11px] px-2 py-1 rounded-lg bg-red-500/10 text-red-400 hover:bg-red-500/20" data-act="kickChannelMember" data-arg="${m.id}" data-evt="click">Искл.</button>`;
+              actions.appendChild(mkBtn('kickChannelMember', 'text-[11px] px-2 py-1 rounded-lg bg-red-500/10 text-red-400 hover:bg-red-500/20', 'Искл.'));
             } else if (isSelf) {
-              actions = '<span class="text-[11px] text-slate-500">вы</span>';
+              const you = document.createElement('span');
+              you.className = 'text-[11px] text-slate-500';
+              you.textContent = 'вы';
+              actions.appendChild(you);
             }
-            return `<div class="flex items-center gap-2.5 py-2 border-b border-slate-800/70">
-              <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-amber-500/80 to-orange-600 flex items-center justify-center text-xs font-semibold shrink-0">${letter}</div>
-              <div class="min-w-0 flex-1">
-                <div class="flex items-center gap-1.5 truncate"><span class="font-medium text-slate-200 truncate">${name}</span>${badge}</div>
-                <div class="text-[11px] text-slate-500 truncate">@${uname}</div>
-              </div>
-              <div class="flex items-center gap-1 shrink-0">${actions}</div>
-            </div>`;
-          }).join('') || '<p class="text-slate-500 text-xs">Пусто</p>');
+            row.appendChild(actions);
+            membersBox.appendChild(row);
+          }
         }
       } catch (_) {
-        if (membersBox) membersBox.innerHTML = '<p class="text-red-400 text-xs">Ошибка</p>';
+        if (membersBox) {
+          membersBox.textContent = '';
+          const err = document.createElement('p');
+          err.className = 'text-red-400 text-xs';
+          err.textContent = 'Ошибка';
+          membersBox.appendChild(err);
+        }
       }
     }
     async function renameCurrentChannel() {
@@ -6211,23 +6491,54 @@ function showUserProfile(user) {
       if (!box || !token) return;
       try {
         const res = await fetch('/api/users/me/blocked', { headers: { Authorization: `Bearer ${token}` } });
-        if (!res.ok) { box.innerHTML = '<p class="text-slate-500">Не удалось загрузить</p>'; return; }
+        const _statusMsg = (text) => {
+          box.textContent = '';
+          const p = document.createElement('p');
+          p.className = 'text-slate-500';
+          p.textContent = text;
+          box.appendChild(p);
+        };
+        if (!res.ok) { _statusMsg('Не удалось загрузить'); return; }
         const list = await res.json();
         if (!list.length) {
-          box.innerHTML = '<p class="text-slate-500">Список пуст</p>';
+          _statusMsg('Список пуст');
           return;
         }
-        box.innerHTML = list.map(u => `
-          <div class="flex items-center justify-between gap-2 py-2 border-b border-slate-800/80 last:border-0">
-            <div class="min-w-0">
-              <p class="text-sm text-slate-200 truncate">${escHtml(u.full_name || u.username)}</p>
-              <p class="text-xs text-slate-500 font-mono">@${escHtml(u.username)}</p>
-            </div>
-            <button type="button" data-act="toggleBlockUser" data-arg="${u.id}" data-arg2="true" data-evt="click"
-                    class="shrink-0 px-3 py-1.5 text-xs rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200">Разблок.</button>
-          </div>`).join('');
+        box.textContent = '';
+        for (const u of list) {
+            const item = document.createElement('div');
+            item.className = 'flex items-center justify-between gap-2 py-2 border-b border-slate-800/80 last:border-0';
+
+            const info = document.createElement('div');
+            info.className = 'min-w-0';
+            const nameP = document.createElement('p');
+            nameP.className = 'text-sm text-slate-200 truncate';
+            nameP.textContent = u.full_name || u.username;
+            const userP = document.createElement('p');
+            userP.className = 'text-xs text-slate-500 font-mono';
+            userP.textContent = '@' + u.username;
+            info.appendChild(nameP);
+            info.appendChild(userP);
+            item.appendChild(info);
+
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.dataset.act = 'toggleBlockUser';
+            btn.dataset.arg = String(u.id);
+            btn.dataset.arg2 = 'true';
+            btn.dataset.evt = 'click';
+            btn.className = 'shrink-0 px-3 py-1.5 text-xs rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200';
+            btn.textContent = 'Разблок.';
+            item.appendChild(btn);
+
+            box.appendChild(item);
+        }
       } catch (e) {
-        box.innerHTML = '<p class="text-slate-500">Ошибка загрузки</p>';
+        box.textContent = '';
+        const p = document.createElement('p');
+        p.className = 'text-slate-500';
+        p.textContent = 'Ошибка загрузки';
+        box.appendChild(p);
       }
     }
 
@@ -6582,7 +6893,7 @@ function showUserProfile(user) {
             if (!badge) {
                 badge = document.createElement('div');
                 badge.className = 'pin-badge';
-                badge.innerHTML = '📌';
+                badge.textContent = '📌';
                 bubble.insertBefore(badge, bubble.firstChild);
             }
         } else if (badge) {
@@ -6602,13 +6913,21 @@ function showUserProfile(user) {
             _pinsCache = data.pins || [];
             if (!_pinsCache.length) {
                 bar.classList.add('hidden');
-                bar.innerHTML = '';
+                bar.textContent = '';
                 return;
             }
             bar.classList.remove('hidden');
-            bar.innerHTML = _pinsCache.map((p) => {
-                return `<button type="button" class="pin-chip" data-act="scrollToMessage" data-arg="${p.message_id}" data-evt="click">📌 #${p.message_id}</button>`;
-            }).join('');
+            bar.textContent = '';
+            for (const p of _pinsCache) {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'pin-chip';
+                btn.dataset.act = 'scrollToMessage';
+                btn.dataset.arg = String(p.message_id);
+                btn.dataset.evt = 'click';
+                btn.textContent = `📌 #${p.message_id}`;
+                bar.appendChild(btn);
+            }
             // mark bubbles
             for (const p of _pinsCache) applyPinUi(p.message_id, true);
         } catch (e) {
@@ -6721,10 +7040,23 @@ function showUserProfile(user) {
             bar.className = 'msg-reactions';
             bubble.appendChild(bar);
         }
-        bar.innerHTML = list.map((r) => {
-            const me = r.me ? ' me' : '';
-            return `<button type="button" class="msg-reaction-chip${me}" data-act="reactOnMessage" data-arg="${messageId}" data-arg2="${escHtml(r.emoji)}" data-evt="click" title="${escHtml(r.emoji)}">${r.emoji}<span class="cnt">${r.count}</span></button>`;
-        }).join('');
+        bar.textContent = '';
+        for (const r of list) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'msg-reaction-chip' + (r.me ? ' me' : '');
+            btn.dataset.act = 'reactOnMessage';
+            btn.dataset.arg = String(messageId);
+            btn.dataset.arg2 = r.emoji;
+            btn.dataset.evt = 'click';
+            btn.title = r.emoji;
+            btn.textContent = r.emoji;
+            const cnt = document.createElement('span');
+            cnt.className = 'cnt';
+            cnt.textContent = String(r.count);
+            btn.appendChild(cnt);
+            bar.appendChild(btn);
+        }
     }
 
     async function loadChatReactions(chatId) {
@@ -6809,10 +7141,13 @@ function showUserProfile(user) {
         const modal = document.getElementById('forwardModal');
         const list = document.getElementById('forwardChatList');
         if (!modal || !list) return;
-        list.innerHTML = '';
+        list.textContent = '';
         const items = (chats || []).filter((c) => Number(c.id) !== Number(selectedChatId));
         if (!items.length) {
-            list.innerHTML = '<p class="text-sm text-slate-500 p-3">Нет других чатов</p>';
+            const p = document.createElement('p');
+            p.className = 'text-sm text-slate-500 p-3';
+            p.textContent = 'Нет других чатов';
+            list.appendChild(p);
         } else {
             for (const c of items) {
                 const name = c.name || c.peer_username || c.title || `Чат #${c.id}`;
@@ -7088,12 +7423,19 @@ function showUserProfile(user) {
         const bubble = el.querySelector('.bubble-me, .bubble-other');
         if (bubble) {
             const time = bubble.querySelector('.bubble-time');
-            const timeHtml = time ? time.outerHTML : '';
-            bubble.innerHTML = bodyHtml + (timeHtml || '') +
-                `<span class="text-[10px] text-slate-500 ml-1">изм.</span>`;
-            // re-append time properly
-            bubble.innerHTML = bodyHtml +
-                `<div class="bubble-time">${time ? time.innerHTML : ''}<span class="text-[10px] text-slate-500 ml-1">изм.</span></div>`;
+            bubble.textContent = '';
+            // Тело (уже escHtml() внутри buildMessageBodyHtml)
+            const bodyEl = _htmlToElement(bodyHtml);
+            if (bodyEl) bubble.appendChild(bodyEl);
+            // Время + пометка редактирования — только DOM
+            const timeDiv = document.createElement('div');
+            timeDiv.className = 'bubble-time';
+            if (time) timeDiv.appendChild(time.cloneNode(true));
+            const em = document.createElement('span');
+            em.className = 'text-[10px] text-slate-500 ml-1';
+            em.textContent = 'изм.';
+            timeDiv.appendChild(em);
+            bubble.appendChild(timeDiv);
             await hydrateMediaIn(el, { [String(mid)]: content });
         }
     }
@@ -7746,7 +8088,12 @@ function showUserProfile(user) {
       if (avatarBox) {
         const safe = safeAvatarUrl(p?.avatar_url);
         if (safe) {
-          avatarBox.innerHTML = `<img src="${escHtml(safe)}" class="w-full h-full object-cover" alt="">`;
+          avatarBox.textContent = '';
+          const img = document.createElement('img');
+          img.src = safe;
+          img.className = 'w-full h-full object-cover';
+          img.alt = '';
+          avatarBox.appendChild(img);
         } else {
           avatarBox.textContent = (p?.username || 'G')[0].toUpperCase();
         }
@@ -7866,26 +8213,59 @@ function showUserProfile(user) {
         if (!res.ok) throw new Error('Не удалось загрузить сессии');
         const sessions = await res.json();
 
+        listEl.textContent = '';
         if (!sessions.length) {
-          listEl.innerHTML = '<div class="p-5 text-sm text-slate-500">Нет активных сессий</div>';
+          const empty = document.createElement('div');
+          empty.className = 'p-5 text-sm text-slate-500';
+          empty.textContent = 'Нет активных сессий';
+          listEl.appendChild(empty);
           return;
         }
 
-        listEl.innerHTML = sessions.map(s => `
-          <div class="p-5 flex items-center gap-4">
-            <i data-lucide="laptop" class="w-5 h-5 text-slate-400 shrink-0"></i>
-            <div class="flex-1 min-w-0">
-              <p class="font-medium text-sm truncate">${s.device_label || 'Неизвестное устройство'}</p>
-              <p class="text-slate-500 text-xs">С ${new Date(s.created_at).toLocaleDateString()}</p>
-            </div>
-            ${s.is_current
-              ? '<span class="text-[11px] px-2.5 py-1 rounded-full font-semibold bg-emerald-500/10 text-emerald-400 shrink-0">Это устройство</span>'
-              : `<button data-act="settingsRevokeSession" data-arg="${s.id}" data-evt="click" class="text-xs font-medium text-red-400 hover:text-red-300 shrink-0">Завершить</button>`}
-          </div>
-        `).join('');
+        for (const s of sessions) {
+          const row = document.createElement('div');
+          row.className = 'p-5 flex items-center gap-4';
+
+          const icon = document.createElement('i');
+          icon.dataset.lucide = 'laptop';
+          icon.className = 'w-5 h-5 text-slate-400 shrink-0';
+          row.appendChild(icon);
+
+          const info = document.createElement('div');
+          info.className = 'flex-1 min-w-0';
+          const label = document.createElement('p');
+          label.className = 'font-medium text-sm truncate';
+          label.textContent = s.device_label || 'Неизвестное устройство';
+          const since = document.createElement('p');
+          since.className = 'text-slate-500 text-xs';
+          since.textContent = 'С ' + new Date(s.created_at).toLocaleDateString();
+          info.appendChild(label);
+          info.appendChild(since);
+          row.appendChild(info);
+
+          if (s.is_current) {
+            const badge = document.createElement('span');
+            badge.className = 'text-[11px] px-2.5 py-1 rounded-full font-semibold bg-emerald-500/10 text-emerald-400 shrink-0';
+            badge.textContent = 'Это устройство';
+            row.appendChild(badge);
+          } else {
+            const btn = document.createElement('button');
+            btn.dataset.act = 'settingsRevokeSession';
+            btn.dataset.arg = String(s.id);
+            btn.dataset.evt = 'click';
+            btn.className = 'text-xs font-medium text-red-400 hover:text-red-300 shrink-0';
+            btn.textContent = 'Завершить';
+            row.appendChild(btn);
+          }
+          listEl.appendChild(row);
+        }
         lucide.createIcons();
       } catch (e) {
-        listEl.innerHTML = '<div class="p-5 text-sm text-red-400">Не удалось загрузить список сессий</div>';
+        listEl.textContent = '';
+        const errEl = document.createElement('div');
+        errEl.className = 'p-5 text-sm text-red-400';
+        errEl.textContent = 'Не удалось загрузить список сессий';
+        listEl.appendChild(errEl);
       }
     }
 
