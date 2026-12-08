@@ -283,10 +283,12 @@
 
 /* Sprint E — reactions + local search */
 .reaction-emoji-btn {
-  font-size: 18px; line-height: 1; padding: 4px 6px; border-radius: 8px;
+  font-size: 19px; line-height: 1; padding: 6px 8px; border-radius: 8px;
   background: transparent; border: none; cursor: pointer;
+  touch-action: manipulation;
 }
 .reaction-emoji-btn:hover { background: #334155; }
+.reaction-emoji-btn.active { background: rgba(59, 130, 246, 0.28); box-shadow: inset 0 0 0 1px #3b82f6; }
 .msg-reactions {
   display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px;
 }

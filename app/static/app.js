@@ -1971,7 +1971,15 @@
 
           if (data.type === "message_reaction") {
               if (data.chat_id != null && Number(data.chat_id) === Number(selectedChatId)) {
-                  _reactionsByMsg[String(data.message_id)] = data.reactions || [];
+                  // Сервер рассылает сводку, посчитанную с точки зрения reacted user'а:
+                  // флаг `me` в ней чужой для остальных. Пересчитываем локально по user_ids.
+                  const list = (data.reactions || []).map((r) => ({
+                      ...r,
+                      me: Array.isArray(r.user_ids)
+                          ? r.user_ids.map(Number).includes(Number(currentUserId))
+                          : !!r.me,
+                  }));
+                  _reactionsByMsg[String(data.message_id)] = list;
                   renderReactionsForMessage(data.message_id);
               }
               return;
@@ -2954,7 +2962,7 @@
             // Прогреваем ключ истории ДО рендера — иначе первый renderMessages
             // получит null из getHistoryKey и не сможет расшифровать через fallback.
             if (selectedMlsGroupId) await getHistoryKey(selectedMlsGroupId);
-            await renderMessages(messages);
+            await renderMessages(messages, chatId);
             startGlobalMessageSync();
             renderChatList();
             
@@ -4863,7 +4871,13 @@ function escHtml(str) {
       });
     }
 
-async function renderMessages(messages) {
+async function renderMessages(messages, expectedChatId = null) {
+    // Пока грузилась история, пользователь мог переключить чат: старый async-ответ
+    // не должен перерисовать контейнер чужим чатом.
+    if (expectedChatId != null && Number(expectedChatId) !== Number(selectedChatId)) {
+        console.log('renderMessages: stale chat, skip', expectedChatId);
+        return;
+    }
     const container = document.getElementById('messagesContainer');
 
     // Накапливаем элементы в DocumentFragment — одна запись в DOM в конце (O(n) вместо O(n²)),
@@ -7026,6 +7040,17 @@ function showUserProfile(user) {
                     ? 'Открепить' : 'Закрепить';
             }
 
+            // Picker feedback: подсветить эмодзи, на которые я уже отреагировал.
+            const mine = new Set(
+                (_reactionsByMsg[String(messageId)] || [])
+                    .filter((r) => r.me)
+                    .map((r) => String(r.emoji))
+            );
+            for (const btn of document.querySelectorAll('.reaction-emoji-btn')) {
+                btn.classList.toggle('active', mine.has(String(btn.dataset.arg)));
+                btn.setAttribute('aria-pressed', mine.has(String(btn.dataset.arg)) ? 'true' : 'false');
+            }
+
             if (!contextMenu) contextMenu = document.getElementById('contextMenu');
             if (!contextMenu) return false;
 
@@ -7583,9 +7608,17 @@ function showUserProfile(user) {
         const input = document.getElementById('messageInput');
         const prevInput = input ? input.value : '';
         try {
-            if (!targetChat.mls_group_id) {
+            const isChannel = targetChat.chat_type === 'channel';
+            if (!targetChat.mls_group_id && !isChannel) {
                 alert('В целевом чате нет канала шифрования');
                 return;
+            }
+            if (isChannel) {
+                const ck = await ensureChannelCrypto(targetChat);
+                if (!ck) {
+                    alert('Нет ключа канала — откройте канал с аккаунта администратора');
+                    return;
+                }
             }
             // Media is encrypted under a per-file key and its server row is
             // bound to the source chat's ACL. A forwarded media bubble that
@@ -7616,7 +7649,8 @@ function showUserProfile(user) {
                 }
             }
             selectedChatId = Number(targetChatId);
-            selectedMlsGroupId = targetChat.mls_group_id;
+            selectedMlsGroupId = targetChat.mls_group_id
+                || (targetChat.chat_type === 'channel' ? channelCryptoKeyId(targetChatId) : null);
             const srcIdNum = Number(srcId);
             const srcChatNum = Number(srcChat);
             window._pendingForwardMeta = {

@@ -59,7 +59,7 @@ agents.md
 | Каналы | ✅❌ no public chanels | Private channels, Channel Key crypto, invite, admin publish ACL |
 | Web Push + PWA (web) | ✅ | VAPID, `push_subscriptions`, SW, manifest, deep-link `?chat=` — для **web-клиента** |
 | Reply / edit / delete | ✅ | `reply_to_id`, `edited_at`, soft-delete all/me + crypto-shred ciphertext, WS events |
-| Reactions / forward | ✅ | Toggle+WS+hydrate ACL tests; IntegrityError-safe; forward via _sendMlsPlaintext (no input clobber); getToken refresh |
+| Reactions / forward | ✅ | Toggle+WS+hydrate ACL tests; `me` пересчитывается per-viewer; picker-подсветка; forward в каналы и медиа re-upload; IntegrityError-safe; getToken refresh |
 | Голосовые сообщения | ✅ | MediaRecorder → AES-GCM → media upload → MLS/history |
 | Блокировка + last seen privacy | ✅ | `user_blocks`, `last_seen_visibility` + `message_privacy` everyone/contacts/nobody |
 | Звонки WebRTC | ❌ | |
@@ -328,7 +328,7 @@ Web + PWA остаётся как **третий** клиент (браузер)
 |------|--------|---------|------------------------|
 | **A. Медиа E2EE + blur** | 🟢 hardening | thumb/w/h из payload валидируются (`media-safety.js`), hydrate retry ≤3 на frame, bounded 401 retry, лимит ciphertext, objectURL revoke, Node-тесты | Offload peer edge cases/UX; кэш расшифрованных медиа между полными рендерами; retry/resume загрузки; ручная проверка на реальном браузере |
 | **B. Группы / MLS** | 🟢 prod path | Welcome per-target + 2 сессии/F5, newest-first, kick-lockout, relay Commit/application ACL, history-key policy — тесты в `tests/test_mls_groups.py`. Leaf-реестр на сервере (`mls_group_members.leaf_index`), наименьший свободный leaf (OpenMLS переиспользует), Remove только при полной карте, kick/leave со 2-го устройства в браузере | Ручной мобильный прогон; конкурентные Add двух admin'ов (эпохи MLS) — вне текущего скоупа |
-| **C. Reactions / forward** | 🟢 polish | hydrate при открытии чата + stale prune, long-press cancel/click-suppress, forward-медиа пере-загружается в целевой чат, пустые пузыри убраны, API-регрессии | WS-sync регрессия reactions, picker UX, forward в каналы, ручной мобильный прогон |
+| **C. Reactions / forward** | 🟢 prod path | hydrate при открытии чата + stale prune, long-press cancel/click-suppress, forward-медиа пере-загружается, каналы поддержаны, `me` per-viewer, picker-подсветка, add/remove WS-sync в E2E, API-регрессии | Ручной мобильный прогон (touch long-press на реальном устройстве) |
 | **D. Stabilization** | ✅ закрыто 2026-12-04 | P0 code review: KP consume, tests/CI, async I/O, repo hygiene, migrations | P1/P2 tech debt (observability, type-check, split app.js, secret rotation docs) |
 
 **P1 web UX — ✅ сделано 2026-12-08:**
@@ -401,6 +401,13 @@ Web + PWA остаётся как **третий** клиент (браузер)
 > (OpenMLS переиспользует освободившиеся), Remove только при полной карте,
 > kick/leave со второго устройства в браузере (E2E 21/21), лимит 50 в UI.
 > Changelog — `CHANGES-TXTs/CHANGES-e2-1-groups-2026-12-08.md`.
+
+> **2026-12-08 (E2-2 reactions/forward):** `me` реакций пересчитывается на
+> клиенте из `user_ids` (WS-сводка считалась для reacted user'а), picker
+> подсвечивает уже поставленные реакции + крупнее tap-target, forward в
+> каналы (у каналов нет `mls_group_id`), stale-render guard при быстром
+> переключении чатов. E2E 26/26. Changelog —
+> `CHANGES-TXTs/CHANGES-e2-2-reactions-forward-2026-12-08.md`.
 
 ### Спринт E2.5 — stabilization gate (P0, code review 2026-12-04) — ✅ закрыт
 1. ✅ `/api/key_packages/consume` исправлен + regression tests.

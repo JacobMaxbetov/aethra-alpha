@@ -89,6 +89,18 @@ async function openChat(page, name) {
   await page.waitForTimeout(300);
 }
 
+// Быстрые переключения чатов могут гоняться: дождаться, что открыт нужный чат
+// и async-рендер истории стабилизировался.
+async function settleChat(page, name) {
+  await openChat(page, name);
+  await page.waitForFunction(
+    (n) => (document.getElementById('chatName')?.textContent || '').trim() === n,
+    name,
+    { timeout: 20000 }
+  );
+  await page.waitForTimeout(1200);
+}
+
 async function sendText(page, text) {
   await page.fill('#messageInput', text);
   await page.click('[data-act="sendMessage"][data-evt="click"]');
@@ -214,6 +226,21 @@ async function waitForHydratedMedia(page, timeout = 30000) {
       await page.waitForFunction(() => !!document.querySelector('.msg-reactions .msg-reaction-chip'), null, { timeout: 15000 });
       step(`reaction rendered for ${tag}`);
     }
+    const meFlags = await Promise.all(
+      [alice.page, bob.page].map((p) => p.$$eval('.msg-reaction-chip.me', (els) => els.length))
+    );
+    step('reaction me-flag is per viewer', meFlags[0] === 1 && meFlags[1] === 0, `alice=${meFlags[0]} bob=${meFlags[1]}`);
+
+    // Picker highlights the emoji I already reacted with.
+    await openContextMenu(alice.page, mediaBubble.locator('.media-frame'));
+    await alice.page.waitForSelector('.reaction-emoji-btn.active[data-arg="👍"]', { timeout: 10000 });
+    step('picker highlights my existing reaction');
+    await alice.page.keyboard.press('Escape');
+
+    // Removing via the chip must disappear for the peer over WS.
+    await alice.page.locator('.msg-reactions .msg-reaction-chip').first().click();
+    await bob.page.waitForFunction(() => !document.querySelector('.msg-reactions .msg-reaction-chip'), null, { timeout: 15000 });
+    step('reaction removal WS-synced to peer');
 
     // ---- pin / unpin ----
     const textBubble = alice.page.locator('[data-message-id]', { hasText: hello }).first();
@@ -266,6 +293,38 @@ async function waitForHydratedMedia(page, timeout = 30000) {
     await waitForHydratedMedia(carol.page);
     const forwardedLabel = await carol.page.locator('.forwarded-label').count();
     step('forwarded media re-encrypted, re-uploaded and decrypted in target chat', forwardedLabel > 0);
+
+    // ---- forward to channel ----
+    const channelName = `E2E Channel ${SUFFIX}`;
+    await alice.page.click('#sidebar [data-act="showNewChatModal"]');
+    await alice.page.click('#ncTabChannel');
+    await alice.page.fill('#newChannelName', channelName);
+    await alice.page.click('#newChatCreateBtn');
+    await alice.page.waitForSelector('#newChatModal', { state: 'hidden', timeout: 30000 });
+    await waitForChat(alice.page, channelName);
+    await settleChat(alice.page, channelName);
+    step('create channel');
+
+    await settleChat(alice.page, groupName);
+    await waitForText(alice.page, hello);
+    const helloBubble = alice.page.locator('[data-message-id]', { hasText: hello }).first();
+    await openContextMenu(alice.page, helloBubble.locator('.bubble-me, .bubble-other').first());
+    await alice.page.click('[data-act="forwardMessage"]');
+    await alice.page.waitForSelector('#forwardModal:not(.hidden)');
+    await alice.page
+      .locator('#forwardChatList [data-act="forwardToChat"]', { hasText: channelName })
+      .first()
+      .click();
+    await alice.page.waitForFunction(
+      () => document.getElementById('forwardModal').classList.contains('hidden'),
+      null,
+      { timeout: 30000 }
+    );
+
+    await openChat(alice.page, channelName);
+    await waitForText(alice.page, hello);
+    const chanFwdLabel = await alice.page.locator('.forwarded-label').count();
+    step('forward to channel delivered and readable', chanFwdLabel > 0);
 
     // ---- empty bubbles ----
     const emptyBubbles = await alice.page.$$eval('#messagesContainer [data-message-id] .bubble-me, #messagesContainer [data-message-id] .bubble-other', (els) =>
