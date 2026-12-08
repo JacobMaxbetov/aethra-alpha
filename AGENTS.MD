@@ -330,6 +330,7 @@ Web + PWA остаётся как **третий** клиент (браузер)
 - ✅ Reactions / forward / search / pins / disappearing
 - ✅ API-регрессии reactions/forward в восстановленном `tests/`
 - 🔄 **Текущая работа:** UI-полировка groups admin / MLS multi-device
+  - ✅ Сделано: 3 статических `innerHTML` в модалке участников группы заменены на `textContent`/DOM (`_setGroupInfoListStatus`); `setGroupMemberRole` теперь читает `detail` через `_apiDetail` (был пустой alert при массиве ошибок). Осталось: miembros-список через innerHTML (user content экранируется `escHtml`, но остаётся sink — кандидатура на DOM API).
 
 ### Спринт E2 — out of MVP (активный)
 1. Медиа E2EE + blur preview → production
@@ -371,7 +372,7 @@ Web + PWA остаётся как **третий** клиент (браузер)
 | Media offload | Prod path: compose.storage + OPS_TOKEN + check_media_status.sh; ACL/Tailscale — на стороне деплоя |
 | Blocking I/O | ✅ hot paths/media maintenance/`webpush` вынесены из event loop; inert MLS bridge subprocess удалён |
 | Repo hygiene | ✅ runtime media/avatars в `.gitignore`/`.dockerignore`, deps pinned; ⚠️ каталог всё ещё не git-репозиторий |
-| P1/P2 review | Frontend `innerHTML` hardening, request IDs/metrics, type-check, secret-rotation docs — открыты |
+| P1/P2 review | Frontend `innerHTML` hardening — частично (3 статических sinks в модалке групп → DOM, Mitglieder-лист остаётся), request IDs/metrics, type-check, secret-rotation docs — открыты |
 | Tailwind rebuild | После смены классов UI: `npx tailwindcss -c … -o app/static/aethra-tailwind.css --minify` |
 
 ---

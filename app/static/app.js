@@ -5080,6 +5080,16 @@ async function renderNewMessage(msg) {
       return window._aethraGroupInfoChatId != null ? Number(window._aethraGroupInfoChatId) : Number(selectedChatId);
     }
 
+    /** Показать статусное сообщение в списке участников группы без innerHTML. */
+    function _setGroupInfoListStatus(list, text, cls) {
+      if (!list) return;
+      list.textContent = '';
+      const p = document.createElement('p');
+      p.className = `text-sm py-2 ${cls || 'text-slate-500'}`;
+      p.textContent = text;
+      list.appendChild(p);
+    }
+
     async function openGroupInfoModal(chatId) {
       const chat = chats.find(c => Number(c.id) === Number(chatId));
       if (!chat || chat.chat_type !== 'group') return;
@@ -5102,7 +5112,7 @@ async function renderNewMessage(msg) {
       if (linkText) { linkText.classList.add('hidden'); linkText.textContent = ''; }
       if (copyBtn) copyBtn.classList.add('hidden');
       window._lastGroupInviteUrl = null;
-      if (list) list.innerHTML = '<p class="text-slate-500 text-sm py-2">Загрузка участников…</p>';
+      _setGroupInfoListStatus(list, 'Загрузка участников…', 'text-slate-500');
       if (modal) modal.classList.remove('hidden');
       if (window.lucide) lucide.createIcons();
       try {
@@ -5111,7 +5121,7 @@ async function renderNewMessage(msg) {
           headers: { Authorization: `Bearer ${getToken()}` },
         });
         if (!res.ok) {
-          if (list) list.innerHTML = '<p class="text-red-400 text-sm">Не удалось загрузить список</p>';
+          _setGroupInfoListStatus(list, 'Не удалось загрузить список', 'text-red-400');
           return;
         }
         const members = await res.json();
@@ -5159,7 +5169,7 @@ async function renderNewMessage(msg) {
         if (window.lucide) lucide.createIcons();
       } catch (e) {
         console.error(e);
-        if (list) list.innerHTML = '<p class="text-red-400 text-sm">Ошибка сети</p>';
+        _setGroupInfoListStatus(list, 'Ошибка сети', 'text-red-400');
       }
     }
     window.openGroupInfoModal = openGroupInfoModal;
@@ -5432,7 +5442,7 @@ function setGroupStatusHeader(chat) {
         });
         if (!res.ok) {
           const err = await res.json().catch(() => ({}));
-          alert(err.detail || 'Не удалось изменить роль');
+          alert(_apiDetail(err, 'Не удалось изменить роль'));
           return;
         }
         await openGroupInfoModal(getGroupInfoChatId());
