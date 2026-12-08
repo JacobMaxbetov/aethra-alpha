@@ -388,6 +388,7 @@ async def relay_mls_message(
                 "reply_to_id": prev.reply_to_id,
                 "client_msg_id": client_msg_id,
                 "duplicate": True,
+                "expires_at": prev.expires_at.isoformat() if prev.expires_at else None,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
             }
 
@@ -445,6 +446,7 @@ async def relay_mls_message(
                     "reply_to_id": prev.reply_to_id,
                     "client_msg_id": client_msg_id,
                     "duplicate": True,
+                    "expires_at": prev.expires_at.isoformat() if prev.expires_at else None,
                     "timestamp": datetime.now(timezone.utc).isoformat(),
                 }
         raise
@@ -500,6 +502,7 @@ async def relay_mls_message(
         "client_msg_id": client_msg_id,
         "forwarded_from_message_id": fwd_mid,
         "forwarded_from_chat_id": fwd_cid,
+        "expires_at": msg.expires_at.isoformat() if msg.expires_at else None,
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 

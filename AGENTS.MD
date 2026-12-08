@@ -34,7 +34,7 @@ agents.md
 > hydrate-лимит 3 попытки на frame, bounded 401 retry; server-side MLS
 > Welcome/Remove/relay/history-key ACL покрыты тестами (2 устройства, F5,
 > kick); reactions hydrate после смены чата и forward-медиа без «пустых»
-> пузырей. `pytest`: 54 passed + 8 JS-тестов. Changelog —
+> пузырей. `pytest`: 56 passed + 8 JS-тестов. Changelog —
 > `CHANGES-TXTs/CHANGES-sprint-e2-p0-2026-12-08.md`.
 
 > **Правило приоритета:** нативные клиенты (Android APK / Windows exe) — **в самом конце**,
@@ -341,9 +341,16 @@ Web + PWA остаётся как **третий** клиент (браузер)
    preferences сохраняются (push on/off и «печатает» применяются; текстовое
    превью при E2EE невозможно — сервер не видит plaintext).
 5. ✅ Чат по @username в «Новый чат» (уже было) + регистронезависимый lookup.
+6. ✅ ⏱ TTL-бейдж на optimistic-сообщении: ответы MLS relay (включая duplicate-replay)
+   и channel `POST /api/messages/` возвращают `expires_at`, клиент обновляет пузырь
+   через `_applySentMetaToUi`; `_htmlToElement` сохраняет multi-root HTML
+   (forward-label + media + caption); `applyChatWallpaper()` вызывается после DOM.
+   Регрессия: `tests/test_message_expiry_api.py` (2).
 
 **Production gate перед нативными клиентами:**
-- Браузерный E2E smoke: F5, 2 устройства, группа 3+, медиа, реакции, forward.
+- ✅ Браузерный E2E smoke (2026-12-08): F5, 2 устройства (recovery), группа 3+,
+  медиа, реакции, pins/TTL, forward media; harness `tests/e2e/smoke.js`,
+  16/16 шагов. Changelog — `CHANGES-TXTs/CHANGES-e2e-smoke-2026-12-08.md`.
 - Offload deploy verification (RPi + Tailscale + ops-мониторинг).
 - P1 observability (алерты по метрикам) и frontend type-check; split `app.js`.
 - Secret rotation docs, финальный security pass.
@@ -417,7 +424,7 @@ Web + PWA остаётся как **третий** клиент (браузер)
 | OpenAPI | Выкл. по умолчанию (`ENABLE_DOCS=false`) — так и оставлять в проде |
 | REQUIRE_REDIS | В prod-compose `true` — rate-limit/auth fail-closed без Redis |
 | Sample secrets | `.env` шаблон: сменить `SECRET_KEY`, `POSTGRES_PASSWORD`, сгенерировать VAPID |
-| Тесты | ✅ 54 Python tests (`pytest -q`) + 8 frontend helper tests (`node --test tests/js/*.test.mjs`) + ruff/compileall/pip check в CI; in-memory SQLite, без Redis/HIBP/сети |
+| Тесты | ✅ 56 Python tests (`pytest -q`) + 8 frontend helper tests (`node --test tests/js/*.test.mjs`) + ruff/compileall/pip check в CI; in-memory SQLite, без Redis/HIBP/сети |
 | Media offload | Prod path: compose.storage + OPS_TOKEN + check_media_status.sh; ACL/Tailscale — на стороне деплоя |
 | Blocking I/O | ✅ hot paths/media maintenance/`webpush` вынесены из event loop; inert MLS bridge subprocess удалён |
 | Repo hygiene | ✅ runtime media/avatars в `.gitignore`/`.dockerignore`, deps pinned; ⚠️ каталог всё ещё не git-репозиторий |
@@ -446,7 +453,7 @@ type-check, secret rotation docs — см. `CODE_REVIEW.md`.
 **Клиенты (APK/exe) — последние**, при готовом сервере + web.
 
 **Tor не делаем.** Security baseline: httpOnly refresh, memory access, CSP,
-CORS, lifespan. Регрессии: `pytest -q` (54 passed) + `node --test tests/js/*.test.mjs` (8 passed) + `ruff check app tests`.
+CORS, lifespan. Регрессии: `pytest -q` (56 passed) + `node --test tests/js/*.test.mjs` (8 passed) + `ruff check app tests`.
 
 Sprint E2 (media/groups/reactions) — **hardening landed + базовые тесты**.
 Дальше: UI polish groups admin / MLS multi-device → P1 observability/frontend.

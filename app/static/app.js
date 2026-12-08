@@ -658,14 +658,11 @@
             for (const item of items) {
                 try {
                     updateMessageStatusUi(item.client_msg_id, 'sending');
-                    const serverId = await _deliverToServer(item);
+                    const sent = await _deliverToServer(item);
+                    const serverId = sent && typeof sent === 'object' ? sent.id : sent;
                     await outboxDelete(item.client_msg_id);
                     // Обновляем DOM: client id → server id
-                    const el = document.querySelector(`[data-message-id="${item.client_msg_id}"]`);
-                    if (el && serverId != null) {
-                        el.setAttribute('data-message-id', String(serverId));
-                        el.setAttribute('data-client-msg-id', item.client_msg_id);
-                    }
+                    _applySentMetaToUi(item.client_msg_id, serverId, sent);
                     if (item.chat_id && messagesCache[item.chat_id]) {
                         const cached = messagesCache[item.chat_id].find(
                             m => m.client_msg_id === item.client_msg_id || m.id === item.client_msg_id
@@ -674,6 +671,7 @@
                             cached.id = serverId;
                             cached.message_id = serverId;
                             cached.status = 'sent';
+                            if (sent && sent.expires_at) cached.expires_at = sent.expires_at;
                             if (serverId != null) mlsPlaintextCache[serverId] = item.plainText;
                         }
                     }
@@ -3773,12 +3771,18 @@
                 cached.created_at = raw.created_at || cached.created_at;
                 if (raw.history_payload) cached.history_payload = raw.history_payload;
                 if (raw.history_nonce) cached.history_nonce = raw.history_nonce;
+                if (raw.expires_at) cached.expires_at = raw.expires_at;
                 const el =
                   document.querySelector(`[data-client-msg-id="${cmid}"]`) ||
                   document.querySelector(`[data-message-id="${cmid}"]`);
                 if (el) {
                     el.setAttribute('data-message-id', String(id));
                     el.setAttribute('data-client-msg-id', cmid);
+                    const timeEl = el.querySelector('.bubble-time');
+                    if (raw.expires_at && timeEl && !timeEl.querySelector('[data-expires-at]')) {
+                        const exp = buildExpiryEl(raw.expires_at);
+                        if (exp) timeEl.appendChild(exp);
+                    }
                 }
                 updateMessageStatusUi(id, cached.status || 'sent');
                 continue;
@@ -4640,24 +4644,23 @@ async function fetchChannelKeyFromServer(chatId) {
 
         try {
             updateMessageStatusUi(clientMsgId, 'sending');
-            const serverId = await _deliverToServer(queueItem);
+            const sent = await _deliverToServer(queueItem);
+            const serverId = sent && typeof sent === 'object' ? sent.id : sent;
             if (chatId && messagesCache[chatId]) {
                 const cached = messagesCache[chatId].find(m => m.client_msg_id === clientMsgId || m.id === clientMsgId);
                 if (cached) {
                     cached.id = serverId;
                     cached.message_id = serverId;
                     cached.status = 'sent';
+                    if (sent && sent.expires_at) cached.expires_at = sent.expires_at;
                 }
             }
             if (serverId != null) {
                 mlsPlaintextCache[serverId] = plainText;
-                const el = document.querySelector(`[data-message-id="${clientMsgId}"]`);
-                if (el) {
-                    el.setAttribute('data-message-id', String(serverId));
-                    el.setAttribute('data-client-msg-id', clientMsgId);
-                }
+                _applySentMetaToUi(clientMsgId, serverId, sent);
                 updateMessageStatusUi(serverId, 'sent');
             } else {
+                _applySentMetaToUi(clientMsgId, null, sent);
                 updateMessageStatusUi(clientMsgId, 'sent');
             }
             console.log('✅ Сообщение отправлено, ID:', serverId);
@@ -4677,6 +4680,23 @@ async function fetchChannelKeyFromServer(chatId) {
             // Sprint D: не ждём только online/WS — ставим timer retry
             if (_outboxBackoffMs <= 0) _outboxBackoffMs = OUTBOX_BACKOFF_MIN_MS;
             _scheduleOutboxRetry();
+        }
+    }
+
+    /** Обновить optimistic bubble: client id → server id + TTL badge. */
+    function _applySentMetaToUi(clientMsgId, serverId, sent) {
+        const el = document.querySelector(`[data-message-id="${clientMsgId}"]`)
+            || document.querySelector(`[data-client-msg-id="${clientMsgId}"]`);
+        if (!el) return;
+        if (serverId != null) {
+            el.setAttribute('data-message-id', String(serverId));
+            el.setAttribute('data-client-msg-id', clientMsgId);
+        }
+        const expiresAt = sent && sent.expires_at;
+        const timeEl = el.querySelector('.bubble-time');
+        if (expiresAt && timeEl && !timeEl.querySelector('[data-expires-at]')) {
+            const exp = buildExpiryEl(expiresAt);
+            if (exp) timeEl.appendChild(exp);
         }
     }
 
@@ -4736,7 +4756,10 @@ async function fetchChannelKeyFromServer(chatId) {
             throw new Error(`HTTP ${res.status} ${errText}`.trim());
         }
         const responseData = await res.json();
-        return responseData.id || responseData.message_id;
+        return {
+            id: responseData.id || responseData.message_id || null,
+            expires_at: responseData.expires_at || null,
+        };
     }
 
 
@@ -4764,7 +4787,7 @@ function _localAvatarDataUrl(letter) {
 }
 
 /**
- * Разобрать HTML-строку в первый элемент.
+ * Разобрать HTML-строку: один корневой элемент → Element, несколько → DocumentFragment.
  * ТОЛЬКО для HTML, собранного внутренними билдерами (buildMessageBodyHtml,
  * groupSenderLabelHtml), где весь пользовательский контент проходит escHtml().
  * Для любого нового контента использовать DOM API/textContent напрямую.
@@ -4773,7 +4796,11 @@ function _htmlToElement(html) {
     if (!html) return null;
     const tmp = document.createElement('template');
     tmp.innerHTML = String(html).trim();
-    return tmp.content.firstElementChild;
+    if (!tmp.content.firstElementChild) return null;
+    // Несколько корневых элементов (forwarded-label + media + caption,
+    // reply-quote + text, ...) нельзя терять: отдаём весь fragment.
+    if (tmp.content.children.length === 1) return tmp.content.firstElementChild;
+    return tmp.content;
 }
 
 function escHtml(str) {
@@ -8320,7 +8347,6 @@ function showUserProfile(user) {
     }
 
     // ==================== INIT ====================
-    applyChatWallpaper();
     setInterval(refreshExpiryBadges, 30000);
     lucide.createIcons();
     document.addEventListener('visibilitychange', () => {
@@ -8330,6 +8356,7 @@ function showUserProfile(user) {
     });
 
     window.onload = async () => {
+        applyChatWallpaper();
         buildAuthLattice();
         setAuthTab('login');
         await registerServiceWorker();

@@ -19,3 +19,4 @@ app/static/avatars/*
 # Build / test artifacts
 .artifacts/
 artifacts/
+node_modules/
