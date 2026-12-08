@@ -104,3 +104,23 @@ test('mediaAspectRatio is empty unless both sides are valid', () => {
     assert.equal(mediaAspectRatio(null), '');
     assert.equal(mediaAspectRatio({}), '');
 });
+
+test('upload retry policy: only transient statuses', () => {
+    const { isRetryableUploadStatus } = api;
+    for (const s of [0, 408, 425, 429, 500, 502, 503, 599]) {
+        assert.equal(isRetryableUploadStatus(s), true, String(s));
+    }
+    for (const s of [200, 400, 401, 403, 404, 409, 413, 422, null, undefined, 'abc']) {
+        assert.equal(isRetryableUploadStatus(s), false, String(s));
+    }
+});
+
+test('upload backoff is exponential and capped', () => {
+    const { uploadRetryDelayMs } = api;
+    assert.equal(uploadRetryDelayMs(1), 500);
+    assert.equal(uploadRetryDelayMs(2), 1000);
+    assert.equal(uploadRetryDelayMs(3), 2000);
+    assert.equal(uploadRetryDelayMs(10), 4000);
+    assert.equal(uploadRetryDelayMs(2, 100, 250), 200);
+    assert.equal(uploadRetryDelayMs(5, 100, 250), 250);
+});

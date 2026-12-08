@@ -49,20 +49,25 @@ async def transfer_pending_once(limit: int | None = None) -> int:
         )
         rows = list(res.scalars().all())
         for row in rows:
-            path = _MEDIA_DIR / f"{row.id}.bin"
-            if not await asyncio.to_thread(path.is_file):
-                row.storage_location = "missing"
-                continue
-            checksum = row.checksum_sha256 or await storage_peer.sha256_file_async(path)
-            if await storage_peer.put_file(row.id, path, checksum):
-                row.storage_location = "peer"
-                row.checksum_sha256 = checksum
-                try:
-                    await asyncio.to_thread(path.unlink, missing_ok=True)
-                except OSError:
-                    pass
-                moved += 1
-                log.info("offloaded media %s → peer", row.id)
+            try:
+                path = _MEDIA_DIR / f"{row.id}.bin"
+                if not await asyncio.to_thread(path.is_file):
+                    row.storage_location = "missing"
+                    continue
+                checksum = row.checksum_sha256 or await storage_peer.sha256_file_async(path)
+                if await storage_peer.put_file(row.id, path, checksum):
+                    row.storage_location = "peer"
+                    row.checksum_sha256 = checksum
+                    try:
+                        await asyncio.to_thread(path.unlink, missing_ok=True)
+                    except OSError:
+                        pass
+                    moved += 1
+                    log.info("offloaded media %s → peer", row.id)
+            except Exception as e:
+                # Один сбойный файл не должен откатывать уже перенесённые:
+                # иначе staging удалён, а строка осталась vps_pending → missing.
+                log.warning("media transfer %s failed: %s", row.id, e)
         await db.commit()
     return moved
 

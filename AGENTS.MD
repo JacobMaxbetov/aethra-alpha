@@ -34,7 +34,7 @@ agents.md
 > hydrate-лимит 3 попытки на frame, bounded 401 retry; server-side MLS
 > Welcome/Remove/relay/history-key ACL покрыты тестами (2 устройства, F5,
 > kick); reactions hydrate после смены чата и forward-медиа без «пустых»
-> пузырей. `pytest`: 58 passed + 8 JS-тестов. Changelog —
+> пузырей. `pytest`: 60 passed + 10 JS-тестов. Changelog —
 > `CHANGES-TXTs/CHANGES-sprint-e2-p0-2026-12-08.md`.
 
 > **Правило приоритета:** нативные клиенты (Android APK / Windows exe) — **в самом конце**,
@@ -51,7 +51,7 @@ agents.md
 | QR-login между устройствами | ✅ | create → scan → confirm → exchange, WS + polling, recovery-keypair в ciphertext, тесты |
 | 1:1 чаты, WS, typing, read | ✅ | Multi-worker fan-out через Redis pub/sub, presence TTL; membership ACL на join/typing/mls |
 | E2EE (MLS + history-key) | ✅ | History-first + **WASM Identity/Group persist** (encrypted IDB snapshot, account-key wrap); live после F5 на том же origin |
-| Медиа E2EE + blur preview | 🟢 prod-hardening | AES-GCM client, blur LQIP, compress, hydrate retry, objectURL revoke, ACL download test; offload path уже есть |
+| Медиа E2EE + blur preview | 🟢 prod-hardening | AES-GCM client, blur LQIP, compress, hydrate retry, objectURL revoke, ACL download test; offload path уже есть; decrypted-media cache, upload retry, E2E cache/F5 | Реальный RPi/Tailscale прогон offload; ручная проверка на мобильном браузере |
 | Recovery-фраза (BIP39) | ✅ | Account-level ECDH, `/api/recovery/{setup,backup,rotate}`; validated JWK/KDF |
 | Сессии / logout | ✅ | `user_sessions`, revoke one / revoke-all, JWT jti blacklist (REQUIRE_REDIS fail-closed) |
 | Профиль, аватар, username search | ✅ | Аватар 2 MiB + magic bytes; username available + PATCH |
@@ -326,7 +326,7 @@ Web + PWA остаётся как **третий** клиент (браузер)
 
 | Блок | Статус | Сделано | Осталось до production |
 |------|--------|---------|------------------------|
-| **A. Медиа E2EE + blur** | 🟢 hardening | thumb/w/h из payload валидируются (`media-safety.js`), hydrate retry ≤3 на frame, bounded 401 retry, лимит ciphertext, objectURL revoke, Node-тесты | Offload peer edge cases/UX; кэш расшифрованных медиа между полными рендерами; retry/resume загрузки; ручная проверка на реальном браузере |
+| **A. Медиа E2EE + blur** | 🟢 prod path | thumb/w/h из payload валидируются (`media-safety.js`), hydrate retry ≤3 на frame, bounded 401 retry, лимит ciphertext, objectURL revoke, Node-тесты, decrypted-media LRU-кэш между рендерами, upload retry (transient), E2E cache-hit + rehydrate после F5 | Реальный RPi/Tailscale offload-прогон; ручная проверка на мобильном браузере |
 | **B. Группы / MLS** | 🟢 prod path | Welcome per-target + 2 сессии/F5, newest-first, kick-lockout, relay Commit/application ACL, history-key policy — тесты в `tests/test_mls_groups.py`. Leaf-реестр на сервере (`mls_group_members.leaf_index`), наименьший свободный leaf (OpenMLS переиспользует), Remove только при полной карте, kick/leave со 2-го устройства в браузере | Ручной мобильный прогон; конкурентные Add двух admin'ов (эпохи MLS) — вне текущего скоупа |
 | **C. Reactions / forward** | 🟢 prod path | hydrate при открытии чата + stale prune, long-press cancel/click-suppress, forward-медиа пере-загружается, каналы поддержаны, `me` per-viewer, picker-подсветка, add/remove WS-sync в E2E, API-регрессии | Ручной мобильный прогон (touch long-press на реальном устройстве) |
 | **D. Stabilization** | ✅ закрыто 2026-12-04 | P0 code review: KP consume, tests/CI, async I/O, repo hygiene, migrations | P1/P2 tech debt (observability, type-check, split app.js, secret rotation docs) |
@@ -409,6 +409,13 @@ Web + PWA остаётся как **третий** клиент (браузер)
 > переключении чатов. E2E 26/26. Changelog —
 > `CHANGES-TXTs/CHANGES-e2-2-reactions-forward-2026-12-08.md`.
 
+> **2026-12-08 (E2-3 media E2EE):** расшифрованные вложения кэшируются между
+> полными рендерами (bounded LRU; blob URL по-прежнему revoke'ятся), загрузка
+> ciphertext ретраится только на transient-статусы (сеть/408/425/429/5xx,
+> 401 → refresh), offload-transfer коммитит частичный батч (сбой одного put
+> больше не терял уже перенесённые файлы). E2E 28/28: cache-hit и rehydrate
+> после F5. Changelog — `CHANGES-TXTs/CHANGES-e2-3-media-2026-12-08.md`.
+
 ### Спринт E2.5 — stabilization gate (P0, code review 2026-12-04) — ✅ закрыт
 1. ✅ `/api/key_packages/consume` исправлен + regression tests.
 2. ✅ `tests/` (35) + CI восстановлены; ложные «passed» удалены.
@@ -438,7 +445,7 @@ Web + PWA остаётся как **третий** клиент (браузер)
 | OpenAPI | Выкл. по умолчанию (`ENABLE_DOCS=false`) — так и оставлять в проде |
 | REQUIRE_REDIS | В prod-compose `true` — rate-limit/auth fail-closed без Redis |
 | Sample secrets | `.env` шаблон: сменить `SECRET_KEY`, `POSTGRES_PASSWORD`, сгенерировать VAPID |
-| Тесты | ✅ 58 Python tests (`pytest -q`) + 8 frontend helper tests (`node --test tests/js/*.test.mjs`) + ruff/compileall/pip check в CI; in-memory SQLite, без Redis/HIBP/сети |
+| Тесты | ✅ 60 Python tests (`pytest -q`) + 10 frontend helper tests (`node --test tests/js/*.test.mjs`) + ruff/compileall/pip check в CI; in-memory SQLite, без Redis/HIBP/сети |
 | Media offload | Prod path: compose.storage + OPS_TOKEN + check_media_status.sh; ACL/Tailscale — на стороне деплоя |
 | Blocking I/O | ✅ hot paths/media maintenance/`webpush` вынесены из event loop; inert MLS bridge subprocess удалён |
 | Repo hygiene | ✅ runtime media/avatars в `.gitignore`/`.dockerignore`, deps pinned; ⚠️ каталог всё ещё не git-репозиторий |
@@ -467,7 +474,7 @@ type-check, secret rotation docs — см. `CODE_REVIEW.md`.
 **Клиенты (APK/exe) — последние**, при готовом сервере + web.
 
 **Tor не делаем.** Security baseline: httpOnly refresh, memory access, CSP,
-CORS, lifespan. Регрессии: `pytest -q` (58 passed) + `node --test tests/js/*.test.mjs` (8 passed) + `ruff check app tests`.
+CORS, lifespan. Регрессии: `pytest -q` (60 passed) + `node --test tests/js/*.test.mjs` (10 passed) + `ruff check app tests`.
 
 Sprint E2 (media/groups/reactions) — **hardening landed + базовые тесты**.
 Дальше: UI polish groups admin / MLS multi-device → P1 observability/frontend.

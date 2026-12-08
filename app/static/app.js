@@ -1887,6 +1887,7 @@
       currentUserId = null;
       chats = [];
       selectedChatId = null;
+      try { clearMediaPlainCache(); revokeAllMediaUrls(); } catch (_) {}
       if (socket) {
         try { socket.onclose = null; socket.close(); } catch (_) {}
         socket = null;
@@ -3273,7 +3274,8 @@
         if (bar && ratio != null) bar.style.width = Math.round(Math.max(0, Math.min(1, ratio)) * 100) + '%';
     }
 
-    async function uploadEncryptedMedia(chatId, ciphertextBytes, { onProgress } = {}) {
+    /** Одна попытка XHR-загрузки. Reject с err.status (0 = сеть/нет ответа). */
+    function _uploadEncryptedMediaOnce(chatId, ciphertextBytes, { onProgress } = {}) {
         // XHR — чтобы был upload progress (fetch upload progress почти нигде нет)
         return new Promise((resolve, reject) => {
             const form = new FormData();
@@ -3295,12 +3297,49 @@
                 } else {
                     let detail = `Ошибка загрузки файла (${xhr.status})`;
                     try { detail = JSON.parse(xhr.responseText).detail || detail; } catch (_) {}
-                    reject(new Error(detail));
+                    const err = new Error(detail);
+                    err.status = xhr.status;
+                    reject(err);
                 }
             };
-            xhr.onerror = () => reject(new Error('Сеть: не удалось загрузить файл'));
+            xhr.onerror = () => {
+                const err = new Error('Сеть: не удалось загрузить файл');
+                err.status = 0;
+                reject(err);
+            };
             xhr.send(form);
         });
+    }
+
+    /**
+     * Загрузка ciphertext с bounded retry: только transient-статусы
+     * (сеть/5xx/429/408), 401 → один refresh токена. Политика — в
+     * media-safety.js (покрыта Node-тестами).
+     */
+    async function uploadEncryptedMedia(chatId, ciphertextBytes, { onProgress } = {}) {
+        const policy = window.AethraMediaSafety || {};
+        const maxAttempts = policy.UPLOAD_MAX_ATTEMPTS || 3;
+        const isRetryable = policy.isRetryableUploadStatus || (() => false);
+        const delayFor = policy.uploadRetryDelayMs || ((a) => 500 * a);
+        let lastErr = null;
+        for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+            try {
+                return await _uploadEncryptedMediaOnce(chatId, ciphertextBytes, { onProgress });
+            } catch (e) {
+                lastErr = e;
+                if (e && e.status === 401 && attempt < maxAttempts) {
+                    const nt = await refreshAccessToken();
+                    if (nt) continue;
+                    throw e;
+                }
+                if (!e || !isRetryable(e.status) || attempt === maxAttempts) throw e;
+                const wait = delayFor(attempt);
+                console.warn(`media upload attempt ${attempt} failed (${e.status}), retry in ${wait}ms`);
+                await new Promise((r) => setTimeout(r, wait));
+                if (onProgress) onProgress(0);
+            }
+        }
+        throw lastErr;
     }
 
     // Track blob: URLs on window so top-level renderMessages can revoke
@@ -3318,6 +3357,51 @@
         s.clear();
     }
     window.revokeAllMediaUrls = revokeAllMediaUrls;
+
+    // Decrypted-media cache (bounded LRU): full re-renders rebuild frames and
+    // revoke blob URLs, but must not re-download/re-decrypt the same file.
+    const MEDIA_PLAIN_CACHE_MAX_ENTRIES = 40;
+    const MEDIA_PLAIN_CACHE_MAX_BYTES = 64 * 1024 * 1024;
+    const _mediaPlainCache = new Map(); // key -> {plain: ArrayBuffer, bytes}
+    let _mediaPlainCacheBytes = 0;
+
+    function _mediaPlainCacheKey(meta) {
+        // id уникален для файла; key/iv в ключе — защита от переиспользования id.
+        return `${meta.id}:${String(meta.key || '').slice(0, 12)}:${String(meta.iv || '')}`;
+    }
+    function _mediaPlainCacheGet(meta) {
+        const key = _mediaPlainCacheKey(meta);
+        const hit = _mediaPlainCache.get(key);
+        if (!hit) return null;
+        _mediaPlainCache.delete(key); // LRU: touch
+        _mediaPlainCache.set(key, hit);
+        return hit.plain;
+    }
+    function _mediaPlainCacheSet(meta, plain) {
+        const bytes = plain && plain.byteLength;
+        if (!bytes || bytes > MEDIA_PLAIN_CACHE_MAX_BYTES) return;
+        const key = _mediaPlainCacheKey(meta);
+        const prev = _mediaPlainCache.get(key);
+        if (prev) {
+            _mediaPlainCacheBytes -= prev.bytes;
+            _mediaPlainCache.delete(key);
+        }
+        _mediaPlainCache.set(key, { plain, bytes });
+        _mediaPlainCacheBytes += bytes;
+        while (
+            _mediaPlainCache.size > MEDIA_PLAIN_CACHE_MAX_ENTRIES ||
+            _mediaPlainCacheBytes > MEDIA_PLAIN_CACHE_MAX_BYTES
+        ) {
+            const [oldKey, old] = _mediaPlainCache.entries().next().value;
+            _mediaPlainCache.delete(oldKey);
+            _mediaPlainCacheBytes -= old.bytes;
+        }
+    }
+    function clearMediaPlainCache() {
+        _mediaPlainCache.clear();
+        _mediaPlainCacheBytes = 0;
+    }
+    window.clearMediaPlainCache = clearMediaPlainCache;
 
     async function fetchAndDecryptMedia(mediaMeta, { authRetried = false } = {}) {
         const res = await fetch(`/api/media/${encodeURIComponent(mediaMeta.id)}`, {
@@ -3608,7 +3692,12 @@
         };
 
         try {
-            const plain = await fetchAndDecryptMedia(mediaMeta);
+            // Повторный полный рендер не должен снова качать/расшифровывать файл.
+            let plain = _mediaPlainCacheGet(mediaMeta);
+            if (!plain) {
+                plain = await fetchAndDecryptMedia(mediaMeta);
+                _mediaPlainCacheSet(mediaMeta, plain);
+            }
             if (!frame.isConnected) return;
             const blob = new Blob([plain], { type: mediaMeta.mime || 'application/octet-stream' });
             const url = trackMediaUrl(URL.createObjectURL(blob));

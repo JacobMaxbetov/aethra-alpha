@@ -25,12 +25,18 @@ function step(name, ok = true, detail = '') {
 
 const pageErrors = [];
 const consoleLogs = [];
+const mediaGets = {}; // tag -> number of GET /api/media/* requests
 function wire(page, tag) {
   page.on('pageerror', (e) => {
     pageErrors.push(`[${tag}] ${e.message}`);
     console.log(`[${tag}] pageerror:`, e.message);
   });
   page.on('console', (m) => consoleLogs.push(`[${tag}] ${m.text()}`));
+  page.on('request', (req) => {
+    if (req.method() === 'GET' && /\/api\/media\//.test(req.url())) {
+      mediaGets[tag] = (mediaGets[tag] || 0) + 1;
+    }
+  });
 }
 
 async function register(page, username) {
@@ -217,6 +223,24 @@ async function waitForHydratedMedia(page, timeout = 30000) {
     await alice.page.click('[data-act="sendMessage"][data-evt="click"]');
     await waitForHydratedMedia(bob.page);
     step('encrypted image uploaded, downloaded and decrypted by peer');
+
+    // Full re-render (same chat re-opened) must not re-download/re-decrypt media.
+    const oldMediaFrame = await alice.page.$('.media-frame');
+    const getsBefore = mediaGets.alice || 0;
+    await alice.page.locator('#chatList .chat-item', { hasText: groupName }).first().click();
+    await alice.page.waitForFunction((el) => el && !el.isConnected, oldMediaFrame, { timeout: 15000 });
+    await waitForHydratedMedia(alice.page);
+    await alice.page.waitForTimeout(500);
+    const getsAfter = mediaGets.alice || 0;
+    step('decrypted media cached across re-render', getsAfter === getsBefore, `media GET ${getsBefore}→${getsAfter}`);
+
+    // After F5 the in-memory cache is gone: media must re-download and decrypt.
+    await bob.page.reload();
+    await bob.page.waitForSelector('#loginModal', { state: 'hidden' });
+    await bob.page.waitForSelector('#cryptoBootOverlay', { state: 'hidden' }).catch(() => {});
+    await openChat(bob.page, groupName);
+    await waitForHydratedMedia(bob.page);
+    step('media re-hydrates after F5');
 
     // ---- reaction ----
     const mediaBubble = alice.page.locator('[data-message-id]').filter({ has: alice.page.locator('.media-frame') }).last();
