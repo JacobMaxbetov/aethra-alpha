@@ -15,16 +15,21 @@ from app.routers.qr_login import router as qr_login_router
 from app.routers.media import router as media_router
 from app.routers.push import router as push_router
 from app.routers.ops import router as ops_router
+from app.core import metrics
+from app.core.observability import (
+    REQUEST_ID_HEADER,
+    configure_logging,
+    request_id_ctx,
+    sanitize_request_id,
+)
 
 import os as _os_docs
 
 log = logging.getLogger("aethra.main")
 
 # Structured-enough default logging; uvicorn already configures its own loggers.
-logging.basicConfig(
-    level=_os_docs.getenv("LOG_LEVEL", "INFO").upper(),
-    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-)
+# LOG_FORMAT=json → one JSON object per line (request_id included).
+configure_logging()
 
 # Swagger/OpenAPI: по умолчанию выключены (карта API не торчит анонимно).
 # Локально: ENABLE_DOCS=true docker compose ... или в .env
@@ -115,7 +120,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "Accept", "X-Requested-With"],
-    expose_headers=["Content-Length", "Content-Type"]
+    expose_headers=["Content-Length", "Content-Type", REQUEST_ID_HEADER]
 )
 
 # CSP: crypto JS + Tailwind are self-hosted (static aethra-tailwind.css / aethra-app.css).
@@ -213,6 +218,48 @@ async def _security_headers(request, call_next):
             "max-age=63072000; includeSubDomains"
         )
     return response
+
+
+@app.middleware("http")
+async def _request_context(request, call_next):
+    """Request ID (propagate or generate) + access log + basic HTTP metrics.
+
+    Registered last → outermost, so the id is visible to every inner
+    middleware/handler log line and is set on all responses (including 4xx/5xx
+    produced by the body-limit middleware).
+    """
+    import time
+    import uuid
+
+    rid = sanitize_request_id(request.headers.get(REQUEST_ID_HEADER)) or uuid.uuid4().hex
+    token = request_id_ctx.set(rid)
+    start = time.perf_counter()
+    status = 500
+    try:
+        response = await call_next(request)
+        status = response.status_code
+        response.headers[REQUEST_ID_HEADER] = rid
+        return response
+    finally:
+        duration_ms = (time.perf_counter() - start) * 1000.0
+        metrics.incr("http_requests_total")
+        metrics.incr("http_request_duration_ms_sum", duration_ms)
+        if status >= 500:
+            metrics.incr("http_5xx_total")
+        elif status >= 400:
+            metrics.incr("http_4xx_total")
+        path = request.url.path
+        level = logging.DEBUG if (path.startswith("/static") or path == "/favicon.ico") else logging.INFO
+        log.log(
+            level,
+            "%s %s -> %s (%.1f ms)",
+            request.method,
+            path,
+            status,
+            duration_ms,
+        )
+        request_id_ctx.reset(token)
+
 
 # === СТАТИКА ===
 #

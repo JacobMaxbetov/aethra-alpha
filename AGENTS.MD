@@ -372,7 +372,7 @@ Web + PWA остаётся как **третий** клиент (браузер)
 | Media offload | Prod path: compose.storage + OPS_TOKEN + check_media_status.sh; ACL/Tailscale — на стороне деплоя |
 | Blocking I/O | ✅ hot paths/media maintenance/`webpush` вынесены из event loop; inert MLS bridge subprocess удалён |
 | Repo hygiene | ✅ runtime media/avatars в `.gitignore`/`.dockerignore`, deps pinned; ⚠️ каталог всё ещё не git-репозиторий |
-| P1/P2 review | Frontend `innerHTML` hardening — ✅ закрыт: 57 sinks → 1 документированный `_htmlToElement()` (только для уже экранированного HTML из `buildMessageBodyHtml`/`groupSenderLabelHtml`); все user-content рендеры (сообщения, список чатов, участники групп/каналов, blocked-список, сессии, pins, reactions, forward, поиск) на DOM/`textContent`. Открыты: request IDs/metrics, type-check, secret-rotation docs |
+| P1/P2 review | Frontend `innerHTML` hardening — ✅ закрыт: 57 sinks → 1 документированный `_htmlToElement()` (только для уже экранированного HTML из `buildMessageBodyHtml`/`groupSenderLabelHtml`); все user-content рендеры (сообщения, список чатов, участники групп/каналов, blocked-список, сессии, pins, reactions, forward, поиск) на DOM/`textContent`. Observability M-6 — ✅ ядро: JSON-логи + `X-Request-ID` middleware + in-process метрики (`/api/ops/metrics`, OPS_TOKEN). Открыты: type-check (L-6), secret-rotation docs (M-8), split app.js на модули |
 | Tailwind rebuild | После смены классов UI: `npx tailwindcss -c … -o app/static/aethra-tailwind.css --minify` |
 
 ---

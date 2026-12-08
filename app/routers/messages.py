@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.core.rate_limit import check_rate_limit
+from app.core import metrics
 
 log = logging.getLogger("aethra.messages")
 from app.models.message import Message
@@ -374,6 +375,7 @@ async def relay_mls_message(
         )
         prev = existing.scalar_one_or_none()
         if prev is not None:
+            metrics.incr("relay_duplicates_total")
             return {
                 "status": "accepted",
                 "id": prev.id,
@@ -430,6 +432,7 @@ async def relay_mls_message(
             )
             prev = existing.scalar_one_or_none()
             if prev is not None:
+                metrics.incr("relay_duplicates_total")
                 return {
                     "status": "accepted",
                     "id": prev.id,
@@ -446,6 +449,7 @@ async def relay_mls_message(
                 }
         raise
     await db.refresh(msg)
+    metrics.incr("relay_messages_total")
 
     # Участники из БД — источник истины для live-доставки
     p_res = await db.execute(

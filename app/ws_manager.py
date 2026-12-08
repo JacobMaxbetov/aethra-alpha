@@ -19,6 +19,7 @@ from typing import Dict, Set, Optional, List, Any
 from fastapi import WebSocket
 
 from app.core.config import settings
+from app.core import metrics
 
 log = logging.getLogger("aethra.ws")
 
@@ -242,8 +243,13 @@ class ConnectionManager:
         uid = int(user_id)
         self.active_connections.setdefault(uid, set()).add(websocket)
         n = len(self.active_connections[uid])
+        metrics.incr("ws_connections_total")
+        metrics.gauge_set("ws_connections_active", self._socket_count())
         log.info("User %s connected via WebSocket (sockets=%s, worker=%s)", uid, n, WORKER_ID)
         await self._set_online(uid)
+
+    def _socket_count(self) -> int:
+        return sum(len(s) for s in self.active_connections.values())
 
     async def disconnect(self, user_id: int, websocket: Optional[WebSocket] = None):
         uid = int(user_id)
@@ -263,6 +269,8 @@ class ConnectionManager:
                 await self._clear_online_if_last(uid)
             else:
                 log.debug("User %s socket closed (remaining=%s)", uid, len(conns))
+            metrics.incr("ws_disconnects_total")
+            metrics.gauge_set("ws_connections_active", self._socket_count())
 
     def join_chat(self, user_id: int, chat_id: int):
         user_id = int(user_id)

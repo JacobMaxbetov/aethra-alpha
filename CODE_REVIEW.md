@@ -258,6 +258,17 @@ in a follow-up.
 
 #### M-6. Observability is thin
 
+> **Status 2026-12-08: ✅ core fixed.** `app/core/observability.py` configures
+> structured logging (`LOG_FORMAT=json` → one JSON object per line, `LOG_LEVEL`),
+> with an `X-Request-ID` contextvar set by an outermost HTTP middleware
+> (propagates sanitized client ids, generates otherwise) and per-WS-connection
+> ids. Access log per request (method/path/status/duration, no query strings),
+> and `app/core/metrics.py` keeps in-process counters/gauges (HTTP total/4xx/5xx
+> + duration, WS connections/disconnects, relay messages/duplicates), exposed
+> via `GET /api/ops/metrics` (OPS_TOKEN, per-worker). Remaining: external
+> metrics backend/Prometheus scrape config (endpoint is scrape-ready) and
+> frontend error reporting.
+
 The ops endpoint (`/api/ops/media-status`) is good, but application logging is
 mostly `print()` in the Alembic startup path and default loggers elsewhere; there
 is no request ID, structured logging, or metrics. For a production messenger,
@@ -354,8 +365,8 @@ Use the existing `aiosqlite`/in-memory Redis plan described in
 ### P1 — next
 5. ✅ Remove dead WS/chat/MLS branches and consolidate KeyPackage API (M-1, M-2).
 6. ✅ Make migrations fail-fast or a dedicated deploy step (M-4).
-7. 🟡 Add structured logging + request IDs + CI dependency audit (M-6, L-5:
-   basic logging + pip check done, request IDs/metrics still open).
+7. ✅ Add structured logging + request IDs + metrics (M-6; `LOG_FORMAT=json`,
+   `X-Request-ID` middleware, `/api/ops/metrics`) + CI dependency audit (L-5).
 8. ✅ Harden the frontend rendering path (M-5: innerHTML → DOM APIs; split into
    modules still open).
 

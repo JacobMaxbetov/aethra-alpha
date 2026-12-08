@@ -10,6 +10,7 @@ import os
 from fastapi import APIRouter, Header, HTTPException
 
 from app.core.crypto_util import hmac_equal
+from app.core import metrics
 from app.services.media_monitor import collect_media_status
 from app.services.media_transfer import transfer_pending_once
 
@@ -47,6 +48,26 @@ async def media_status(
     """Disk, peer health, pending queue, alerts — for Prometheus/scripts/Tailscale cron."""
     _require_ops(authorization, x_ops_token)
     return await collect_media_status()
+
+
+@router.get("/metrics")
+async def process_metrics(
+    authorization: str | None = Header(default=None),
+    x_ops_token: str | None = Header(default=None),
+):
+    """In-process counters/gauges for this worker (request IDs, WS, relay, HTTP).
+
+    Per-worker snapshot: scrape every replica for the full picture. Same auth
+    as media-status (OPS_TOKEN, fail-closed).
+    """
+    _require_ops(authorization, x_ops_token)
+    snap = metrics.snapshot()
+    try:
+        snap["media_pending"] = (await collect_media_status()).get("pending", 0)
+    except Exception:
+        # Metrics must stay available even if the media DB/peer is unhealthy.
+        snap["media_pending"] = None
+    return snap
 
 
 @router.post("/media-transfer-once")

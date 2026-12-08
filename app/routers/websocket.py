@@ -95,6 +95,12 @@ async def websocket_endpoint(websocket: WebSocket):
     if user_id is None:
         return
 
+    # Request-id для логов этого WS-соединения (asyncio-таск копирует контекст,
+    # поэтому id не утекает в другие соединения; сброс не нужен).
+    import uuid as _uuid
+    from app.core.observability import request_id_ctx as _rid_ctx
+    _rid_ctx.set(f"ws-{_uuid.uuid4().hex[:12]}")
+
     await manager.connect(websocket, user_id, already_accepted=True)
     try:
         from app.core.database import AsyncSessionLocal
