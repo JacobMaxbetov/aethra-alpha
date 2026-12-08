@@ -34,7 +34,7 @@ agents.md
 > hydrate-лимит 3 попытки на frame, bounded 401 retry; server-side MLS
 > Welcome/Remove/relay/history-key ACL покрыты тестами (2 устройства, F5,
 > kick); reactions hydrate после смены чата и forward-медиа без «пустых»
-> пузырей. `pytest`: 61 passed + 10 JS-тестов. Changelog —
+> пузырей. `pytest`: 64 passed + 10 JS-тестов. Changelog —
 > `CHANGES-TXTs/CHANGES-sprint-e2-p0-2026-12-08.md`.
 
 > **Правило приоритета:** нативные клиенты (Android APK / Windows exe) — **в самом конце**,
@@ -51,7 +51,7 @@ agents.md
 | QR-login между устройствами | ✅ | create → scan → confirm → exchange, WS + polling, recovery-keypair в ciphertext, тесты |
 | 1:1 чаты, WS, typing, read | ✅ | Multi-worker fan-out через Redis pub/sub, presence TTL; membership ACL на join/typing/mls |
 | E2EE (MLS + history-key) | ✅ | History-first + **WASM Identity/Group persist** (encrypted IDB snapshot, account-key wrap); live после F5 на том же origin |
-| Медиа E2EE + blur preview | 🟢 prod-hardening | AES-GCM client, blur LQIP, compress, hydrate retry, objectURL revoke, ACL download test; offload path уже есть; decrypted-media cache, upload retry, E2E cache/F5 | Реальный RPi/Tailscale прогон offload; ручная проверка на мобильном браузере |
+| Медиа E2EE + blur preview | 🟢 prod-hardening | AES-GCM client, blur LQIP, compress, hydrate retry, objectURL revoke, ACL download test; offload path уже есть; decrypted-media cache, upload retry, E2E cache/F5; локальный two-node offload прогон ✅ (2026-12-08) | Реальный RPi/Tailscale прогон offload; ручная проверка на мобильном браузере |
 | Recovery-фраза (BIP39) | ✅ | Account-level ECDH, `/api/recovery/{setup,backup,rotate}`; validated JWK/KDF |
 | Сессии / logout | ✅ | `user_sessions`, revoke one / revoke-all, JWT jti blacklist (REQUIRE_REDIS fail-closed) |
 | Профиль, аватар, username search | ✅ | Аватар 2 MiB + magic bytes; username available + PATCH |
@@ -426,6 +426,18 @@ Web + PWA остаётся как **третий** клиент (браузер)
 > `docs/CHANGES_INDEX.md` (L-2). Changelog —
 > `CHANGES-TXTs/CHANGES-e2-4-p1-2026-12-08.md`.
 
+> **2026-12-08 (E2-5 offload verification):** два реальных процесса (app +
+> storage) на loopback: браузерный E2E 28/28 проходит через peer; upload при
+> offline peer → `vps_pending` + `peer_down` alert, после возврата peer →
+> transfer drain → `peer`, download проксируется с peer (payload совпал).
+> Найден и исправлен race: параллельные GET одного media отдавали общий
+> кэш-файл, а purge в background task удалял его до отправки второго ответа
+> (`RuntimeError` → 500, медиа не гидрировалось); purge теперь принадлежит
+> transfer loop, temp-файлы уникальны на запрос. Deploy-ниты: +x на
+> `check_media_status.sh`, актуальные aethra-имена в `MEDIA_OFFLOAD.md`,
+> loopback-bind в storage example compose. Changelog —
+> `CHANGES-TXTs/CHANGES-e2-5-offload-2026-12-08.md`.
+
 ### Спринт E2.5 — stabilization gate (P0, code review 2026-12-04) — ✅ закрыт
 1. ✅ `/api/key_packages/consume` исправлен + regression tests.
 2. ✅ `tests/` (35) + CI восстановлены; ложные «passed» удалены.
@@ -455,7 +467,7 @@ Web + PWA остаётся как **третий** клиент (браузер)
 | OpenAPI | Выкл. по умолчанию (`ENABLE_DOCS=false`) — так и оставлять в проде |
 | REQUIRE_REDIS | В prod-compose `true` — rate-limit/auth fail-closed без Redis |
 | Sample secrets | `.env` шаблон: сменить `SECRET_KEY`, `POSTGRES_PASSWORD`, сгенерировать VAPID |
-| Тесты | ✅ 61 Python tests (`pytest -q`) + 10 frontend helper tests (`node --test tests/js/*.test.mjs`) + ruff/compileall/pip check в CI; in-memory SQLite, без Redis/HIBP/сети |
+| Тесты | ✅ 64 Python tests (`pytest -q`) + 10 frontend helper tests (`node --test tests/js/*.test.mjs`) + ruff/compileall/pip check в CI; in-memory SQLite, без Redis/HIBP/сети |
 | Media offload | Prod path: compose.storage + OPS_TOKEN + check_media_status.sh; ACL/Tailscale — на стороне деплоя |
 | Blocking I/O | ✅ hot paths/media maintenance/`webpush` вынесены из event loop; inert MLS bridge subprocess удалён |
 | Repo hygiene | ✅ runtime media/avatars в `.gitignore`/`.dockerignore`, deps pinned; ⚠️ каталог всё ещё не git-репозиторий |
@@ -484,7 +496,7 @@ type-check, secret rotation docs — см. `CODE_REVIEW.md`.
 **Клиенты (APK/exe) — последние**, при готовом сервере + web.
 
 **Tor не делаем.** Security baseline: httpOnly refresh, memory access, CSP,
-CORS, lifespan. Регрессии: `pytest -q` (61 passed) + `node --test tests/js/*.test.mjs` (10 passed) + `ruff check app tests`.
+CORS, lifespan. Регрессии: `pytest -q` (64 passed) + `node --test tests/js/*.test.mjs` (10 passed) + `ruff check app tests`.
 
 Sprint E2 (media/groups/reactions) — **hardening landed + базовые тесты**.
 Дальше: UI polish groups admin / MLS multi-device → P1 observability/frontend.

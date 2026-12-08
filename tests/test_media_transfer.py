@@ -1,7 +1,14 @@
 """Offload transfer edge cases: a single failed put must not lose moved rows."""
 
-import pytest
+import asyncio
+import os
+import time
+import uuid
 
+import pytest
+from fastapi import HTTPException
+
+from app.routers import media as media_router
 from app.services import media_transfer
 
 
@@ -98,3 +105,121 @@ async def test_missing_staging_file_is_marked_not_transferred(transfer_env, monk
     assert moved == 2
     assert rows[1].storage_location == "missing"
     assert [r.storage_location for r in rows] == ["peer", "missing", "peer"]
+
+
+class _TupleResult:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def all(self):
+        return self._rows
+
+
+class _PurgeSession:
+    def __init__(self, rows):
+        self.rows = rows
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def execute(self, _stmt):
+        return _TupleResult(self.rows)
+
+
+async def test_purge_keeps_active_download_temp_and_sweeps_stale(tmp_path, monkeypatch):
+    mid = "11111111-1111-1111-1111-111111111111"
+    fresh_tmp = tmp_path / f"{mid}.bin.download.abc123"
+    fresh_tmp.write_bytes(b"in flight")
+    stale_tmp = tmp_path / f"{mid}.bin.download.def456"
+    stale_tmp.write_bytes(b"leftover")
+    old = time.time() - 7200
+    os.utime(stale_tmp, (old, old))
+    peer_cache = tmp_path / f"{mid}.bin"
+    peer_cache.write_bytes(b"cached from peer")
+
+    monkeypatch.setattr(media_transfer, "AsyncSessionLocal", lambda: _PurgeSession([
+        (mid, "peer", None),
+    ]))
+    monkeypatch.setattr(media_transfer, "_MEDIA_DIR", tmp_path)
+    monkeypatch.setattr(media_transfer.storage_peer, "peer_configured", lambda: True)
+
+    purged = await media_transfer.purge_orphan_and_stale_local()
+
+    # An in-flight download is never deleted; stale temp and peer cache are.
+    assert fresh_tmp.exists()
+    assert not stale_tmp.exists()
+    assert not peer_cache.exists()
+    assert purged == 2
+
+
+class _Res:
+    def __init__(self, row):
+        self.row = row
+
+    def scalar_one_or_none(self):
+        return self.row
+
+    def first(self):
+        return (1,)
+
+
+class _DB:
+    def __init__(self, row):
+        self.row = row
+
+    async def execute(self, _stmt):
+        return _Res(self.row)
+
+
+def _media_row(media_id, location="peer"):
+    return type("Row", (), {
+        "id": media_id,
+        "chat_id": 1,
+        "uploader_id": 1,
+        "storage_location": location,
+    })()
+
+
+async def test_peer_download_leaves_cache_for_loop_purge(tmp_path, monkeypatch):
+    mid = str(uuid.uuid4())
+    (tmp_path / f"{mid}.bin").write_bytes(b"cached")
+    monkeypatch.setattr(media_router, "MEDIA_DIR", tmp_path)
+
+    resp = await media_router.download_media(
+        mid, db=_DB(_media_row(mid)), current_user=type("U", (), {"id": 1})()
+    )
+
+    # No response-owned background deletion: it raced with concurrent readers.
+    assert resp.background is None
+    assert (tmp_path / f"{mid}.bin").exists()
+
+
+async def test_concurrent_peer_downloads_use_unique_temp_files(tmp_path, monkeypatch):
+    mid = str(uuid.uuid4())
+    monkeypatch.setattr(media_router, "MEDIA_DIR", tmp_path)
+    monkeypatch.setattr(media_router.storage_peer, "peer_configured", lambda: True)
+
+    seen = []
+
+    async def fake_get(_media_id, dest):
+        seen.append(dest)
+        await asyncio.sleep(0)
+        return False
+
+    monkeypatch.setattr(media_router.storage_peer, "get_file_to_path", fake_get)
+
+    results = await asyncio.gather(
+        media_router.download_media(mid, db=_DB(_media_row(mid)),
+                                    current_user=type("U", (), {"id": 1})()),
+        media_router.download_media(mid, db=_DB(_media_row(mid)),
+                                    current_user=type("U", (), {"id": 1})()),
+        return_exceptions=True,
+    )
+
+    assert all(isinstance(r, HTTPException) for r in results)
+    # Each request downloads into its own temp path (no shared writer).
+    assert len(seen) == 2 and len({str(p) for p in seen}) == 2
+    assert all(p.name.startswith(f"{mid}.bin.download.") for p in seen)

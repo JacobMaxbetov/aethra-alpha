@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import time
 from pathlib import Path
 
 from sqlalchemy import select
@@ -75,8 +76,8 @@ async def transfer_pending_once(limit: int | None = None) -> int:
 async def purge_peer_local_cache(limit: int = 100) -> int:
     """Delete leftover VPS staging files whose canonical copy is already on peer.
 
-    Covers race where download left a cache before BackgroundTask ran, or
-    older builds that never purged after offload.
+    Covers the race where a download left a cache before the transfer loop
+    ran, or older builds that never purged after offload.
     """
     if not storage_peer.peer_configured():
         return 0
@@ -145,16 +146,24 @@ async def purge_orphan_and_stale_local(limit: int = 200) -> int:
 
     def _list_media_paths() -> list[Path]:
         return list(_MEDIA_DIR.glob("*.bin")) + list(
-            _MEDIA_DIR.glob("*.bin.download")
+            _MEDIA_DIR.glob("*.bin.download*")
         )
 
     paths = await asyncio.to_thread(_list_media_paths)
+    now_ts = time.time()
     for path in paths:
         if purged >= limit:
             break
         name = path.name
-        mid = name[: -len(".bin.download")] if name.endswith(".bin.download") else name[: -len(".bin")]
         try:
+            if ".bin.download" in name:
+                # In-flight download temp (unique per request). Never touch an
+                # active download; only sweep leftovers older than an hour.
+                if now_ts - path.stat().st_mtime > 3600:
+                    await asyncio.to_thread(path.unlink, missing_ok=True)
+                    purged += 1
+                continue
+            mid = name[: -len(".bin")]
             if mid not in known_ids:
                 await asyncio.to_thread(path.unlink, missing_ok=True)
                 purged += 1

@@ -14,6 +14,7 @@ described in `AGENTS.MD`; these files are the historical detail.
 - [`CHANGES-e2-2-reactions-forward-2026-12-08.md`](../CHANGES-TXTs/CHANGES-e2-2-reactions-forward-2026-12-08.md) — E2-2 Reactions / forward → production polish — 2026-12-08
 - [`CHANGES-e2-3-media-2026-12-08.md`](../CHANGES-TXTs/CHANGES-e2-3-media-2026-12-08.md) — E2-3 Media E2EE → production hardening — 2026-12-08
 - [`CHANGES-e2-4-p1-2026-12-08.md`](../CHANGES-TXTs/CHANGES-e2-4-p1-2026-12-08.md) — E2-4 P1 stabilization (observability alerts, type-check, app.js split, secret docs) — 2026-12-08
+- [`CHANGES-e2-5-offload-2026-12-08.md`](../CHANGES-TXTs/CHANGES-e2-5-offload-2026-12-08.md) — E2-5 Media offload deploy verification (local two-node run) — 2026-12-08
 - [`CHANGES-e2e-smoke-2026-12-08.md`](../CHANGES-TXTs/CHANGES-e2e-smoke-2026-12-08.md) — Browser E2E smoke — 2026-12-08
 - [`CHANGES-empty-chat-outbox-user.md`](../CHANGES-TXTs/CHANGES-empty-chat-outbox-user.md) — Fix: пустой экран без чата + outbox привязан к user_id
 - [`CHANGES-groups-2.md`](../CHANGES-TXTs/CHANGES-groups-2.md) — Groups 2.0 — роли, invite-link, лимит 50, kick/leave + MLS note

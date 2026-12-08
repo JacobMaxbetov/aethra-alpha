@@ -15,7 +15,6 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
 from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
-from starlette.background import BackgroundTask
 
 from app.core.database import get_db
 from app.core.deps import get_current_user
@@ -62,22 +61,17 @@ def _local_path(media_id: str) -> Path:
     return p
 
 
-def _unlink_quiet(path: Path) -> None:
-    """Best-effort delete after response (peer blobs should not linger on VPS)."""
-    try:
-        path.unlink(missing_ok=True)
-    except OSError as e:
-        log.debug("media purge failed %s: %s", path, e)
-
-
-def _file_response(path: Path, media_id: str, *, purge_after: bool) -> FileResponse:
-    bg = BackgroundTask(_unlink_quiet, path) if purge_after else None
+def _file_response(path: Path, media_id: str) -> FileResponse:
+    # Never delete the file from a response background task: concurrent GETs
+    # for the same id share the local cache file, and one response finishing
+    # would delete it while another is still being sent (500 from FileResponse).
+    # Cache cleanup is owned by the transfer loop (purge_peer_local_cache /
+    # purge_orphan_and_stale_local), which runs on an interval.
     return FileResponse(
         path,
         media_type="application/octet-stream",
         filename=f"{media_id}.bin",
         headers={"Cache-Control": "private, no-store"},
-        background=bg,
     )
 
 
@@ -178,14 +172,14 @@ async def download_media(
 
     path = _local_path(media_id)
     loc = getattr(row, "storage_location", "local") or "local"
-    # Canonical copy lives on peer → do not keep a permanent VPS cache.
-    purge_after = loc == "peer"
 
     if await asyncio.to_thread(path.is_file):
-        return _file_response(path, media_id, purge_after=purge_after)
+        return _file_response(path, media_id)
 
     if loc in ("peer", "vps_pending", "missing") and storage_peer.peer_configured():
-        tmp = MEDIA_DIR / f"{media_id}.bin.download"
+        # Unique temp per request: concurrent GETs for the same id must not
+        # interleave writes into one shared ".bin.download" file.
+        tmp = MEDIA_DIR / f"{media_id}.bin.download.{uuid.uuid4().hex}"
         ok = await storage_peer.get_file_to_path(media_id, tmp)
         if ok:
             try:
@@ -193,7 +187,6 @@ async def download_media(
             except OSError:
                 path = tmp
             if await asyncio.to_thread(path.is_file):
-                # Fetched from peer (or recovering pending) — purge if canonical is peer.
-                return _file_response(path, media_id, purge_after=(loc == "peer"))
+                return _file_response(path, media_id)
 
     raise HTTPException(404, "Файл отсутствует на диске")

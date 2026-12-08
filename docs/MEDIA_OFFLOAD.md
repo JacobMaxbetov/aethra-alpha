@@ -13,13 +13,13 @@
 
 ```env
 WORKER_TYPE=app
-STORAGE_PEER_URL=http://rpi-genix:9100
+STORAGE_PEER_URL=http://rpi-aethra:9100
 STORAGE_PEER_TOKEN=long-random-shared-secret
 MEDIA_LOCAL_DIR=app/data/media
 
 # на storage-ноде:
 WORKER_TYPE=storage
-STORAGE_DATA_DIR=/mnt/ssd/genix-media
+STORAGE_DATA_DIR=/mnt/ssd/aethra-media
 STORAGE_PEER_TOKEN=same-secret
 ```
 
@@ -50,22 +50,9 @@ STORAGE_PEER_TOKEN=same-secret
 
 ## Docker (пример storage)
 
-```yaml
-# docker-compose.storage.yml (на RPi)
-services:
-  storage:
-    image: genix-app:local
-    environment:
-      WORKER_TYPE: storage
-      STORAGE_DATA_DIR: /data
-      STORAGE_PEER_TOKEN: ${STORAGE_PEER_TOKEN}
-    volumes:
-      - /mnt/ssd/genix-media:/data
-    command: >
-      uvicorn app.storage_main:app --host 0.0.0.0 --port 9100
-    ports:
-      - "9100:9100"
-```
+Готовый файл — `docker-compose.storage.yml` в корне репозитория (см. ниже
+«Production»). Порт 9100 по умолчанию публикуется только на loopback; на RPi
+задайте `STORAGE_BIND=$(tailscale ip -4)`, чтобы он слушал только Tailscale.
 
 На app-ноде в `.env`: `STORAGE_PEER_URL=http://<tailscale-ip>:9100`.
 
@@ -87,7 +74,7 @@ services:
 
 ```bash
 export STORAGE_PEER_TOKEN=$(openssl rand -hex 32)   # сохранить — тот же на VPS
-export STORAGE_HOST_DIR=/mnt/ssd/genix-media
+export STORAGE_HOST_DIR=/mnt/ssd/aethra-media
 export STORAGE_BIND=$(tailscale ip -4)
 mkdir -p "$STORAGE_HOST_DIR"
 docker compose -f docker-compose.storage.yml up -d --build
@@ -121,8 +108,8 @@ MEDIA_TRANSFER_INTERVAL_SEC=60
 ### 5. Cron / alert
 
 ```bash
-# /etc/cron.d/genix-media (каждые 5 мин)
-*/5 * * * * OPS_TOKEN=... APP_URL=http://127.0.0.1:8000 /opt/genix/scripts/check_media_status.sh
+# /etc/cron.d/aethra-media (каждые 5 мин)
+*/5 * * * * OPS_TOKEN=... APP_URL=http://127.0.0.1:8000 /opt/aethra/scripts/check_media_status.sh
 # exit 1 = warning, 2 = critical
 ```
 
