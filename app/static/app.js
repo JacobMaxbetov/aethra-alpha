@@ -140,7 +140,7 @@
         selectedChatId = null;
         selectedMlsGroupId = null;
         const mc = document.getElementById('messagesContainer');
-        if (mc) mc.innerHTML = '';
+        if (mc) mc.textContent = '';
         if (window.lucide) try { lucide.createIcons(); } catch (_) {}
     }
 
@@ -529,6 +529,17 @@
         updateOutboxBadge().catch(() => {});
     }
 
+    /** Установить lucide-иконку в элемент без innerHTML. */
+    function setLucideIcon(iconEl, name, extraClass) {
+        if (!iconEl) return;
+        iconEl.textContent = '';
+        const i = document.createElement('i');
+        i.dataset.lucide = name;
+        i.className = extraClass || '';
+        iconEl.appendChild(i);
+        if (window.lucide) lucide.createIcons();
+    }
+
     function statusTicksHtml(status, chatId) {
         // Channels: no delivery/read ticks (broadcast)
         const cid = chatId != null ? chatId : selectedChatId;
@@ -555,9 +566,18 @@
         if (messageId == null) return;
         const el = document.querySelector(`[data-message-id="${messageId}"] .msg-status`);
         if (!el) return;
-        const wrap = document.createElement('span');
-        wrap.innerHTML = statusTicksHtml(status);
-        el.replaceWith(wrap.firstElementChild);
+        const cid = (typeof chats !== 'undefined' ? chats : []).find(c => Number(c.id) === Number(selectedChatId));
+        if (cid && cid.chat_type === 'channel') { el.remove(); return; }
+        const s = (status || 'sent').toLowerCase();
+        let cls, title, text;
+        if (s === 'pending' || s === 'queued' || s === 'sending') { cls = 'msg-status msg-status-pending'; title = 'Ожидает отправки'; text = '◷'; }
+        else if (s === 'failed') { cls = 'msg-status msg-status-failed'; title = 'Ошибка отправки — нажмите, чтобы повторить'; text = '!'; }
+        else if (s === 'read') { cls = 'msg-status msg-status-read'; title = 'Прочитано'; text = '✓✓'; }
+        else if (s === 'delivered') { cls = 'msg-status msg-status-delivered'; title = 'Доставлено'; text = '✓✓'; }
+        else { cls = 'msg-status msg-status-sent'; title = 'Отправлено'; text = '✓'; }
+        el.className = cls;
+        el.title = title;
+        el.textContent = text;
     }
 
     function setNetworkBanner(online) {
@@ -1840,7 +1860,7 @@
       }
       try {
         const list = document.getElementById('chatsList');
-        if (list) list.innerHTML = '';
+        if (list) list.textContent = '';
       } catch (_) {}
       showChatEmptyState();
       try { closeSettings(); } catch (_) {}
@@ -2409,7 +2429,8 @@
         const container = document.getElementById('chatList');
         if (!container) return;
         if (chats.length === 0) {
-            container.innerHTML = `<p class="text-center text-gray-500 mt-10">Чатов пока нет</p>`;
+            container.textContent = 'Чатов пока нет';
+            container.className = 'text-center text-gray-500 mt-10';
             return;
         }
 
@@ -2764,7 +2785,11 @@
 
         const chatHeader = document.getElementById('chatName');
         if (chatHeader && chat.mls_group_id) {
-            chatHeader.innerHTML = `${chat.name ? escHtml(chat.name) : `Чат #${chatId}`} <span class="text-emerald-400 text-xs ml-2">🔒 E2EE</span>`;
+            chatHeader.textContent = chat.name ? chat.name : `Чат #${chatId}`;
+            const badge = document.createElement('span');
+            badge.className = 'text-emerald-400 text-xs ml-2';
+            badge.textContent = '🔒 E2EE';
+            chatHeader.appendChild(badge);
         }
       
         renderChatList();
@@ -3220,7 +3245,7 @@
         if (!strip) return;
         if (!pendingAttachments.length) {
             strip.classList.add('hidden');
-            strip.innerHTML = '';
+            strip.textContent = '';
             return;
         }
         strip.classList.remove('hidden');
@@ -3374,16 +3399,15 @@
                                     if (a !== full) { try { a.pause(); } catch (_) {} }
                                 });
                                 full.play();
-                                playBtn.innerHTML = '<i data-lucide="pause" class="w-4 h-4"></i>';
+                                setLucideIcon(playBtn, 'pause', 'w-4 h-4');
                             } else {
                                 full.pause();
-                                playBtn.innerHTML = '<i data-lucide="play" class="w-4 h-4"></i>';
+                                setLucideIcon(playBtn, 'play', 'w-4 h-4');
                             }
                             if (window.lucide) lucide.createIcons();
                         };
                         full.onended = () => {
-                            playBtn.innerHTML = '<i data-lucide="play" class="w-4 h-4"></i>';
-                            if (window.lucide) lucide.createIcons();
+                            setLucideIcon(playBtn, 'play', 'w-4 h-4');
                         };
                         // spinner can go away once src set
                         if (spinner) spinner.remove();
@@ -3402,15 +3426,21 @@
                 console.error('media hydrate failed', e);
                 const spinner = frame.querySelector('[data-media-spinner]');
                 if (spinner) {
-                    spinner.innerHTML = '<button type="button" class="text-xs text-red-300 underline" data-media-retry>Повторить</button>';
-                    const btn = spinner.querySelector('[data-media-retry]');
-                    if (btn) {
-                        btn.onclick = (ev) => {
-                            ev.stopPropagation();
-                            spinner.innerHTML = '<div class="w-8 h-8 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>';
-                            hydrateMediaIn(container, contentByMsgId);
-                        };
-                    }
+                    spinner.textContent = '';
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = 'text-xs text-red-300 underline';
+                    btn.dataset.mediaRetry = '';
+                    btn.textContent = 'Повторить';
+                    spinner.appendChild(btn);
+                    btn.onclick = (ev) => {
+                        ev.stopPropagation();
+                        spinner.textContent = '';
+                        const spin = document.createElement('div');
+                        spin.className = 'w-8 h-8 border-2 border-white/30 border-t-white rounded-full animate-spin';
+                        spinner.appendChild(spin);
+                        hydrateMediaIn(container, contentByMsgId);
+                    };
                 }
             }
         }
@@ -3617,7 +3647,8 @@
         const el = document.getElementById('voiceLiveWave');
         if (!el) return null;
         if (el.childElementCount !== VOICE_BAR_COUNT) {
-            el.innerHTML = Array.from({ length: VOICE_BAR_COUNT }, () => '<i></i>').join('');
+            el.textContent = '';
+            for (let i = 0; i < VOICE_BAR_COUNT; i++) el.appendChild(document.createElement('i'));
         }
         return el;
     }
@@ -4757,7 +4788,7 @@ async function renderNewMessage(msg) {
       }
       _ncResolvedUser = null;
       const result = document.getElementById('newChatResult');
-      if (result) { result.classList.add('hidden'); result.innerHTML = ''; }
+      if (result) { result.classList.add('hidden'); result.textContent = ''; }
       _updateNcCreateBtn();
       renderNcGroupChips();
     }
@@ -4800,7 +4831,7 @@ async function renderNewMessage(msg) {
       const input = document.getElementById('newParticipantUsername');
       if (input) input.value = '';
       const result = document.getElementById('newChatResult');
-      if (result) { result.classList.add('hidden'); result.innerHTML = ''; }
+      if (result) { result.classList.add('hidden'); result.textContent = ''; }
       renderNcGroupChips();
       _updateNcCreateBtn();
     }
@@ -4835,7 +4866,7 @@ async function renderNewMessage(msg) {
         hint.className = 'text-xs text-slate-500 mb-6 min-h-[1rem]';
         hint.classList.remove('hidden');
       }
-      if (result) { result.classList.add('hidden'); result.innerHTML = ''; }
+      if (result) { result.classList.add('hidden'); result.textContent = ''; }
       if (spinner) spinner.classList.add('hidden');
       setNewChatMode('private');
       document.getElementById('newChatModal').classList.remove('hidden');
@@ -4859,7 +4890,7 @@ async function renderNewMessage(msg) {
           hint.textContent = 'Начните вводить, чтобы найти пользователя';
           hint.className = 'text-xs text-slate-500 mb-6 min-h-[1rem]';
         }
-        if (result) { result.classList.add('hidden'); result.innerHTML = ''; }
+        if (result) { result.classList.add('hidden'); result.textContent = ''; }
         if (spinner) spinner.classList.add('hidden');
         return;
       }
@@ -4876,7 +4907,7 @@ async function renderNewMessage(msg) {
               hint.textContent = `Пользователь @${username} не найден`;
               hint.className = 'text-xs text-red-400 mb-6 min-h-[1rem]';
             }
-            if (result) { result.classList.add('hidden'); result.innerHTML = ''; }
+            if (result) { result.classList.add('hidden'); result.textContent = ''; }
             return;
           }
           if (!res.ok) {
@@ -7706,7 +7737,7 @@ function showUserProfile(user) {
       document.getElementById('settingsFullName').textContent = p?.full_name || (currentUserId ? `User ${currentUserId}` : '—');
       document.getElementById('settingsUsername').textContent = `@${p?.username || 'user'}`;
       document.getElementById('settingsUsernameInput').value = p?.username || '';
-      document.getElementById('settingsUsernameStatusIcon').innerHTML = '';
+      document.getElementById('settingsUsernameStatusIcon').textContent = '';
       document.getElementById('settingsUsernameHint').textContent = '3–20 символов: латиница, цифры, «_».';
       document.getElementById('settingsUsernameSaveBtn').disabled = true;
       settingsUsernameCheckedValue = null;
@@ -7960,21 +7991,21 @@ function showUserProfile(user) {
       clearTimeout(settingsUsernameDebounce);
 
       if (!value || value === currentUserProfile?.username) {
-        icon.innerHTML = '';
+        icon.textContent = '';
         hint.textContent = '3–20 символов: латиница, цифры, «_».';
         hint.className = 'text-xs text-slate-500 mb-3';
         return;
       }
 
       if (!/^[a-zA-Z0-9_]{3,32}$/.test(value)) {
-        icon.innerHTML = '<i data-lucide="x" class="w-4 h-4 text-red-400"></i>';
+        setLucideIcon(icon, 'x', 'w-4 h-4 text-red-400');
         hint.textContent = 'Только латиница, цифры и «_», от 3 до 32 символов.';
         hint.className = 'text-xs text-red-400 mb-3';
         lucide.createIcons();
         return;
       }
 
-      icon.innerHTML = '<i data-lucide="loader-2" class="w-4 h-4 text-slate-500 animate-spin"></i>';
+      setLucideIcon(icon, 'loader-2', 'w-4 h-4 text-slate-500 animate-spin');
       hint.textContent = 'Проверяем доступность…';
       hint.className = 'text-xs text-slate-500 mb-3';
       lucide.createIcons();
@@ -7990,18 +8021,18 @@ function showUserProfile(user) {
           if (input.value.trim() !== value) return;
 
           if (data.available) {
-            icon.innerHTML = '<i data-lucide="check" class="w-4 h-4 text-emerald-400"></i>';
+            setLucideIcon(icon, 'check', 'w-4 h-4 text-emerald-400');
             hint.textContent = 'Username свободен.';
             hint.className = 'text-xs text-emerald-400 mb-3';
             settingsUsernameCheckedValue = value;
             saveBtn.disabled = false;
           } else {
-            icon.innerHTML = '<i data-lucide="x" class="w-4 h-4 text-red-400"></i>';
+            setLucideIcon(icon, 'x', 'w-4 h-4 text-red-400');
             hint.textContent = data.reason === 'taken' ? 'Этот username уже занят.' : 'Username недоступен.';
             hint.className = 'text-xs text-red-400 mb-3';
           }
         } catch (e) {
-          icon.innerHTML = '<i data-lucide="x" class="w-4 h-4 text-red-400"></i>';
+          setLucideIcon(icon, 'x', 'w-4 h-4 text-red-400');
           hint.textContent = 'Не удалось проверить доступность. Проверьте соединение.';
           hint.className = 'text-xs text-red-400 mb-3';
         }
@@ -8031,7 +8062,7 @@ function showUserProfile(user) {
         document.getElementById('settingsUsername').textContent = `@${currentUserProfile.username}`;
         document.getElementById('settingsUsernameHint').textContent = 'Username обновлён.';
         document.getElementById('settingsUsernameHint').className = 'text-xs text-emerald-400 mb-3';
-        document.getElementById('settingsUsernameStatusIcon').innerHTML = '';
+        document.getElementById('settingsUsernameStatusIcon').textContent = '';
         settingsUsernameCheckedValue = null;
         // Профиль в шапке/модалках тоже показывает username — обновим и его.
         const profileUsernameEl = document.getElementById('profileUsername');

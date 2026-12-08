@@ -372,7 +372,7 @@ Web + PWA остаётся как **третий** клиент (браузер)
 | Media offload | Prod path: compose.storage + OPS_TOKEN + check_media_status.sh; ACL/Tailscale — на стороне деплоя |
 | Blocking I/O | ✅ hot paths/media maintenance/`webpush` вынесены из event loop; inert MLS bridge subprocess удалён |
 | Repo hygiene | ✅ runtime media/avatars в `.gitignore`/`.dockerignore`, deps pinned; ⚠️ каталог всё ещё не git-репозиторий |
-| P1/P2 review | Frontend `innerHTML` hardening — частично (3 статических sinks в модалке групп → DOM, Mitglieder-лист остаётся), request IDs/metrics, type-check, secret-rotation docs — открыты |
+| P1/P2 review | Frontend `innerHTML` hardening — прогресс (57→31 sinks: статические clearing-ы, chat header, voice bars, status ticks, attach strip, media retry spinner, username-check icons → DOM/`textContent`/`setLucideIcon`), request IDs/metrics, type-check, secret-rotation docs — открыты |
 | Tailwind rebuild | После смены классов UI: `npx tailwindcss -c … -o app/static/aethra-tailwind.css --minify` |
 
 ---
