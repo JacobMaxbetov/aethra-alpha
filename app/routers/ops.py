@@ -67,6 +67,10 @@ async def process_metrics(
     except Exception:
         # Metrics must stay available even if the media DB/peer is unhealthy.
         snap["media_pending"] = None
+    alerts = metrics.evaluate_alerts(snap)
+    metrics.log_alerts(alerts)
+    snap["alerts"] = alerts
+    snap["alert_status"] = metrics.alert_status(alerts)
     return snap
 
 

@@ -1,0 +1,11 @@
+{
+  "name": "aethra-frontend-tools",
+  "private": true,
+  "description": "Frontend static checks for the web client (no runtime dependencies)",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "5.6.3"
+  }
+}

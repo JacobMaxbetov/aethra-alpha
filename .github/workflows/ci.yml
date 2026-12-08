@@ -32,3 +32,14 @@ jobs:
 
       - name: Frontend helper tests
         run: node --test tests/js/*.test.mjs
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install frontend tooling
+        run: npm ci
+
+      - name: Frontend type-check
+        run: npm run typecheck

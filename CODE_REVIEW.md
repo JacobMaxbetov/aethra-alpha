@@ -375,9 +375,13 @@ Use the existing `aiosqlite`/in-memory Redis plan described in
    modules still open).
 
 ### P2 — when stabilizing the product
-9. Document secret rotation / token key strategy (M-8).
-10. Write a real README and index the change docs (L-1, L-2).
-11. Type-check the codebase (L-6).
+9. ✅ Document secret rotation / token key strategy (M-8) + CSRF posture
+   (M-7) — `docs/SECRET_ROTATION.md`.
+10. ✅ README quickstart (L-1) + change-doc index (L-2) —
+    `docs/CHANGES_INDEX.md`.
+11. 🟡 Type-check the codebase (L-6): `tsc --checkJs` over `media-safety.js` +
+    `mls-client.js` in CI; `app.js`/`media-client.js` need a module migration
+    before per-file checking.
 
 ---
 

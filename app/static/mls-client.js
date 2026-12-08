@@ -79,8 +79,8 @@ class GenixMLS {
     /** Run fn exclusively for this group (no concurrent WASM Group access). */
     async withGroupLock(mlsGroupId, fn) {
         const prev = this._groupLocks.get(mlsGroupId) || Promise.resolve();
-        let release;
-        const gate = new Promise((r) => { release = r; });
+        let release = () => {};
+        const gate = new Promise((resolve) => { release = () => resolve(); });
         const next = prev.then(() => gate, () => gate);
         this._groupLocks.set(mlsGroupId, next);
         await prev.catch(() => {});
@@ -330,7 +330,7 @@ class GenixMLS {
 
     /**
      * Восстановить storage + identity + live groups.
-     * @returns {boolean} true если identity восстановлена
+     * @returns {Promise<boolean>} true если identity восстановлена
      */
     async _restoreFromIdb(displayName) {
         if (!this._persistSupported || !this._persistUnwrap) return false;
@@ -757,4 +757,4 @@ class GenixMLS {
     }
 }
 
-window.aethraMLS = new GenixMLS();
+/** @type {any} */ (window).aethraMLS = new GenixMLS();

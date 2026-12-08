@@ -64,3 +64,44 @@ async def test_ops_metrics_requires_token(client, monkeypatch):
     # Earlier requests in this test were counted by the request middleware.
     assert data["counters"].get("http_requests_total", 0) >= 2
     assert "http_request_duration_ms_sum" in data["counters"]
+    # P1: actionable alert state is part of the scrape.
+    assert data["alert_status"] in ("ok", "warning", "critical")
+    assert isinstance(data["alerts"], list)
+
+
+def _snap(req, err5xx, dur_ms):
+    return {
+        "counters": {
+            "http_requests_total": req,
+            "http_5xx_total": err5xx,
+            "http_request_duration_ms_sum": dur_ms,
+        },
+        "gauges": {},
+    }
+
+
+def test_evaluate_alerts_thresholds(monkeypatch):
+    from app.core import metrics
+
+    monkeypatch.setenv("ALERT_MIN_REQUESTS", "10")
+    monkeypatch.setenv("ALERT_HTTP_5XX_RATIO_WARN", "0.05")
+    monkeypatch.setenv("ALERT_HTTP_5XX_RATIO_CRIT", "0.20")
+    monkeypatch.setenv("ALERT_HTTP_AVG_MS_WARN", "500")
+    monkeypatch.setenv("ALERT_HTTP_AVG_MS_CRIT", "2000")
+
+    # Below the minimum request count nothing alerts, even at 100% errors.
+    assert metrics.evaluate_alerts(_snap(5, 5, 0)) == []
+    # Healthy traffic.
+    assert metrics.evaluate_alerts(_snap(100, 1, 10_000)) == []
+    # 5xx ratio warn / crit.
+    warn = metrics.evaluate_alerts(_snap(100, 10, 10_000))
+    assert [a["code"] for a in warn] == ["http_5xx_ratio"]
+    assert metrics.alert_status(warn) == "warning"
+    crit = metrics.evaluate_alerts(_snap(100, 30, 10_000))
+    assert crit[0]["level"] == "critical"
+    assert metrics.alert_status(crit) == "critical"
+    # Average latency warn / crit (sum / requests).
+    assert metrics.evaluate_alerts(_snap(100, 0, 100_000))[0]["level"] == "warning"
+    assert metrics.evaluate_alerts(_snap(100, 0, 400_000))[0]["level"] == "critical"
+    # No alerts → ok.
+    assert metrics.alert_status([]) == "ok"

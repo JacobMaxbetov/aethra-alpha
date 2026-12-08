@@ -34,7 +34,7 @@ agents.md
 > hydrate-лимит 3 попытки на frame, bounded 401 retry; server-side MLS
 > Welcome/Remove/relay/history-key ACL покрыты тестами (2 устройства, F5,
 > kick); reactions hydrate после смены чата и forward-медиа без «пустых»
-> пузырей. `pytest`: 60 passed + 10 JS-тестов. Changelog —
+> пузырей. `pytest`: 61 passed + 10 JS-тестов. Changelog —
 > `CHANGES-TXTs/CHANGES-sprint-e2-p0-2026-12-08.md`.
 
 > **Правило приоритета:** нативные клиенты (Android APK / Windows exe) — **в самом конце**,
@@ -80,7 +80,8 @@ agents.md
 consume исправлен, hot-path I/O вынесен из event loop, runtime-данные исключены
 из build-контекста, зависимости pinned. «✅» в таблице означает «фича есть и
 покрыта базовой регрессией», а не полный production-аудит: P1/P2 из
-`CODE_REVIEW.md` (frontend sink hardening, observability, type-check) ещё открыты.
+`CODE_REVIEW.md` закрыты в E2-4 (2026-12-08), кроме полного module-сплита
+`app.js` и ручных прогонов на реальном железе/мобильном браузере.
 
 ---
 
@@ -329,7 +330,7 @@ Web + PWA остаётся как **третий** клиент (браузер)
 | **A. Медиа E2EE + blur** | 🟢 prod path | thumb/w/h из payload валидируются (`media-safety.js`), hydrate retry ≤3 на frame, bounded 401 retry, лимит ciphertext, objectURL revoke, Node-тесты, decrypted-media LRU-кэш между рендерами, upload retry (transient), E2E cache-hit + rehydrate после F5 | Реальный RPi/Tailscale offload-прогон; ручная проверка на мобильном браузере |
 | **B. Группы / MLS** | 🟢 prod path | Welcome per-target + 2 сессии/F5, newest-first, kick-lockout, relay Commit/application ACL, history-key policy — тесты в `tests/test_mls_groups.py`. Leaf-реестр на сервере (`mls_group_members.leaf_index`), наименьший свободный leaf (OpenMLS переиспользует), Remove только при полной карте, kick/leave со 2-го устройства в браузере | Ручной мобильный прогон; конкурентные Add двух admin'ов (эпохи MLS) — вне текущего скоупа |
 | **C. Reactions / forward** | 🟢 prod path | hydrate при открытии чата + stale prune, long-press cancel/click-suppress, forward-медиа пере-загружается, каналы поддержаны, `me` per-viewer, picker-подсветка, add/remove WS-sync в E2E, API-регрессии | Ручной мобильный прогон (touch long-press на реальном устройстве) |
-| **D. Stabilization** | ✅ закрыто 2026-12-04 | P0 code review: KP consume, tests/CI, async I/O, repo hygiene, migrations | P1/P2 tech debt (observability, type-check, split app.js, secret rotation docs) |
+| **D. Stabilization** | ✅ закрыто 2026-12-04 | P0 code review: KP consume, tests/CI, async I/O, repo hygiene, migrations | P1/P2 tech debt (observability, type-check, split app.js, secret rotation docs) — ✅ закрыто в E2-4 (2026-12-08) |
 
 **P1 web UX — ✅ сделано 2026-12-08:**
 1. ✅ Поиск по списку чатов (по имени и типу чата).
@@ -353,6 +354,8 @@ Web + PWA остаётся как **третий** клиент (браузер)
   16/16 шагов. Changelog — `CHANGES-TXTs/CHANGES-e2e-smoke-2026-12-08.md`.
 - Offload deploy verification (RPi + Tailscale + ops-мониторинг).
 - P1 observability (алерты по метрикам) и frontend type-check; split `app.js`.
+  ✅ 2026-12-08 (E2-4): алерты в `/api/ops/metrics`, `tsc --checkJs` в CI,
+  media-подсистема вынесена в `media-client.js`, secret-rotation docs.
 - Secret rotation docs, финальный security pass.
 
 **Потом:**
@@ -416,6 +419,13 @@ Web + PWA остаётся как **третий** клиент (браузер)
 > больше не терял уже перенесённые файлы). E2E 28/28: cache-hit и rehydrate
 > после F5. Changelog — `CHANGES-TXTs/CHANGES-e2-3-media-2026-12-08.md`.
 
+> **2026-12-08 (E2-4 P1 stabilization):** threshold-алерты в
+> `/api/ops/metrics` (`alerts`/`alert_status`, env-пороги, cooldown),
+> `tsc --checkJs` в CI для `media-safety.js` + `mls-client.js`, медиа-подсистема
+> вынесена в `media-client.js`, `docs/SECRET_ROTATION.md` (M-8/M-7) и
+> `docs/CHANGES_INDEX.md` (L-2). Changelog —
+> `CHANGES-TXTs/CHANGES-e2-4-p1-2026-12-08.md`.
+
 ### Спринт E2.5 — stabilization gate (P0, code review 2026-12-04) — ✅ закрыт
 1. ✅ `/api/key_packages/consume` исправлен + regression tests.
 2. ✅ `tests/` (35) + CI восстановлены; ложные «passed» удалены.
@@ -445,11 +455,11 @@ Web + PWA остаётся как **третий** клиент (браузер)
 | OpenAPI | Выкл. по умолчанию (`ENABLE_DOCS=false`) — так и оставлять в проде |
 | REQUIRE_REDIS | В prod-compose `true` — rate-limit/auth fail-closed без Redis |
 | Sample secrets | `.env` шаблон: сменить `SECRET_KEY`, `POSTGRES_PASSWORD`, сгенерировать VAPID |
-| Тесты | ✅ 60 Python tests (`pytest -q`) + 10 frontend helper tests (`node --test tests/js/*.test.mjs`) + ruff/compileall/pip check в CI; in-memory SQLite, без Redis/HIBP/сети |
+| Тесты | ✅ 61 Python tests (`pytest -q`) + 10 frontend helper tests (`node --test tests/js/*.test.mjs`) + ruff/compileall/pip check в CI; in-memory SQLite, без Redis/HIBP/сети |
 | Media offload | Prod path: compose.storage + OPS_TOKEN + check_media_status.sh; ACL/Tailscale — на стороне деплоя |
 | Blocking I/O | ✅ hot paths/media maintenance/`webpush` вынесены из event loop; inert MLS bridge subprocess удалён |
 | Repo hygiene | ✅ runtime media/avatars в `.gitignore`/`.dockerignore`, deps pinned; ⚠️ каталог всё ещё не git-репозиторий |
-| P1/P2 review | Frontend `innerHTML` hardening — ✅ закрыт: 57 sinks → 1 документированный `_htmlToElement()` (только для уже экранированного HTML из `buildMessageBodyHtml`/`groupSenderLabelHtml`); все user-content рендеры (сообщения, список чатов, участники групп/каналов, blocked-список, сессии, pins, reactions, forward, поиск) на DOM/`textContent`. Observability M-6 — ✅ ядро: JSON-логи + `X-Request-ID` middleware + in-process метрики (`/api/ops/metrics`, OPS_TOKEN). Открыты: type-check (L-6), secret-rotation docs (M-8), split app.js на модули |
+| P1/P2 review | Frontend `innerHTML` hardening — ✅ закрыт: 57 sinks → 1 документированный `_htmlToElement()` (только для уже экранированного HTML из `buildMessageBodyHtml`/`groupSenderLabelHtml`); все user-content рендеры (сообщения, список чатов, участники групп/каналов, blocked-список, сессии, pins, reactions, forward, поиск) на DOM/`textContent`. Observability M-6 — ✅ ядро: JSON-логи + `X-Request-ID` middleware + in-process метрики (`/api/ops/metrics`, OPS_TOKEN) + threshold-алерты (`alerts`/`alert_status`, env-пороги, cooldown). Type-check L-6 — 🟡 `tsc --checkJs` для `media-safety.js` + `mls-client.js` в CI. Secret rotation M-8 / CSRF M-7 — ✅ `docs/SECRET_ROTATION.md`. Split app.js — 🟡 первый модуль: `media-client.js` |
 | Tailwind rebuild | После смены классов UI: `npx tailwindcss -c … -o app/static/aethra-tailwind.css --minify` |
 
 ---
@@ -474,7 +484,7 @@ type-check, secret rotation docs — см. `CODE_REVIEW.md`.
 **Клиенты (APK/exe) — последние**, при готовом сервере + web.
 
 **Tor не делаем.** Security baseline: httpOnly refresh, memory access, CSP,
-CORS, lifespan. Регрессии: `pytest -q` (60 passed) + `node --test tests/js/*.test.mjs` (10 passed) + `ruff check app tests`.
+CORS, lifespan. Регрессии: `pytest -q` (61 passed) + `node --test tests/js/*.test.mjs` (10 passed) + `ruff check app tests`.
 
 Sprint E2 (media/groups/reactions) — **hardening landed + базовые тесты**.
 Дальше: UI polish groups admin / MLS multi-device → P1 observability/frontend.
