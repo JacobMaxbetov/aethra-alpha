@@ -20,6 +20,7 @@ class UserResponse(UserBase):
     # last_seen_at отдаём только если политика владельца и блок-статус позволяют
     last_seen_at: Optional[datetime] = None
     last_seen_visibility: Optional[str] = None
+    message_privacy: Optional[str] = None
     is_blocked_by_me: Optional[bool] = None
     is_blocking_me: Optional[bool] = None
 
@@ -66,6 +67,13 @@ LastSeenVisibility = Literal["everyone", "contacts", "nobody"]
 
 class LastSeenPrivacyUpdate(BaseModel):
     last_seen_visibility: LastSeenVisibility
+
+
+MessagePrivacy = Literal["everyone", "contacts", "nobody"]
+
+
+class MessagePrivacyUpdate(BaseModel):
+    message_privacy: MessagePrivacy
 
 
 class BlockedUserResponse(BaseModel):

@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, delete, update
+from sqlalchemy import select, delete, update, func
 from datetime import datetime, timezone
 import asyncio
 import os
@@ -23,6 +23,7 @@ from app.models.session import UserSession
 from app.schemas.user import (
     UserResponse, UserUpdate, UsernameCheckResponse, UsernameUpdate,
     SessionResponse, DeleteAccountRequest, LastSeenPrivacyUpdate, BlockedUserResponse,
+    MessagePrivacyUpdate,
 )
 from app.models.block import UserBlock
 from app.ws_manager import manager
@@ -53,6 +54,7 @@ async def get_current_user_profile(current_user: User = Depends(get_current_user
         created_at=current_user.created_at,
         last_seen_at=current_user.last_seen_at,
         last_seen_visibility=getattr(current_user, "last_seen_visibility", None) or "everyone",
+        message_privacy=getattr(current_user, "message_privacy", None) or "everyone",
         is_blocked_by_me=False,
         is_blocking_me=False,
     )
@@ -408,6 +410,16 @@ async def get_user_by_username(
     result = await db.execute(select(User).where(User.username == username))
     user = result.scalar_one_or_none()
     if not user:
+        # Пользователи набирают @username в любом регистре; точное совпадение
+        # выше сохраняет приоритет, fallback не падает на case-коллизии.
+        result = await db.execute(
+            select(User)
+            .where(func.lower(User.username) == username.lower())
+            .order_by(User.id)
+            .limit(1)
+        )
+        user = result.scalar_one_or_none()
+    if not user:
         raise HTTPException(404, detail="Пользователь не найден")
     return user
 
@@ -510,6 +522,9 @@ async def get_user_by_id(
         created_at=user.created_at,
         last_seen_at=user.last_seen_at if show_ls else None,
         last_seen_visibility=user.last_seen_visibility if user.id == current_user.id else None,
+        message_privacy=(
+            getattr(user, "message_privacy", None) or "everyone"
+        ) if user.id == current_user.id else None,
         is_blocked_by_me=blocked_by_me,
         is_blocking_me=blocking_me,
     )
@@ -534,6 +549,37 @@ async def update_last_seen_privacy(
         created_at=current_user.created_at,
         last_seen_at=current_user.last_seen_at,
         last_seen_visibility=current_user.last_seen_visibility,
+        message_privacy=getattr(current_user, "message_privacy", None) or "everyone",
+        is_blocked_by_me=False,
+        is_blocking_me=False,
+    )
+
+
+@router.patch("/me/privacy/messages", response_model=UserResponse)
+async def update_message_privacy(
+    data: MessagePrivacyUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Кто может начать со мной новый чат: everyone | contacts | nobody.
+
+    Блокировки проверяются отдельно и всегда сильнее этой настройки; уже
+    существующие чаты продолжают работать.
+    """
+    current_user.message_privacy = data.message_privacy
+    await db.commit()
+    await db.refresh(current_user)
+    return UserResponse(
+        id=current_user.id,
+        username=current_user.username,
+        full_name=current_user.full_name,
+        bio=current_user.bio,
+        avatar_url=current_user.avatar_url,
+        is_verified=bool(current_user.is_verified),
+        created_at=current_user.created_at,
+        last_seen_at=current_user.last_seen_at,
+        last_seen_visibility=current_user.last_seen_visibility,
+        message_privacy=current_user.message_privacy,
         is_blocked_by_me=False,
         is_blocking_me=False,
     )

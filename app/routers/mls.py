@@ -110,7 +110,7 @@ async def get_welcome_messages(
             MLSWelcomeMessage.mls_group_id == group_pk,
             MLSWelcomeMessage.target_user_id == current_user.id,
         )
-        .order_by(MLSWelcomeMessage.created_at.desc())
+        .order_by(MLSWelcomeMessage.created_at.desc(), MLSWelcomeMessage.id.desc())
     )
     messages = rows.scalars().all()
     return [

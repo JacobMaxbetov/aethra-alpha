@@ -34,6 +34,11 @@ async def is_blocked_by(db: AsyncSession, blocker_id: int, blocked_id: int) -> b
 
 async def share_private_chat(db: AsyncSession, user_a: int, user_b: int) -> bool:
     """Есть ли 1:1 private-чат между двумя пользователями (для visibility=contacts)."""
+    return await find_private_chat(db, user_a, user_b) is not None
+
+
+async def find_private_chat(db: AsyncSession, user_a: int, user_b: int) -> int | None:
+    """id существующего 1:1 private-чата (или None)."""
     # Подзапрос: chat_id, где оба участника
     sub_a = select(chat_participants.c.chat_id).where(
         chat_participants.c.user_id == user_a
@@ -46,9 +51,39 @@ async def share_private_chat(db: AsyncSession, user_a: int, user_b: int) -> bool
             Chat.chat_type == "private",
             Chat.id.in_(sub_a),
             Chat.id.in_(sub_b),
-        ).limit(1)
+        ).order_by(Chat.id).limit(1)
+    )
+    return result.scalar_one_or_none()
+
+
+async def share_any_chat(db: AsyncSession, user_a: int, user_b: int) -> bool:
+    """Есть ли любой общий чат (группа/канал/private) — «контакт» для privacy."""
+    sub_a = select(chat_participants.c.chat_id).where(
+        chat_participants.c.user_id == user_a
+    )
+    sub_b = select(chat_participants.c.chat_id).where(
+        chat_participants.c.user_id == user_b
+    )
+    result = await db.execute(
+        select(Chat.id).where(Chat.id.in_(sub_a), Chat.id.in_(sub_b)).limit(1)
     )
     return result.scalar_one_or_none() is not None
+
+
+async def can_start_chat(db: AsyncSession, starter_id: int, target: User) -> bool:
+    """Может ли starter начать новый чат с target (политика target + блоки)."""
+    if starter_id == target.id:
+        return True
+    if await is_blocked_either_way(db, starter_id, target.id):
+        return False
+    policy = (getattr(target, "message_privacy", None) or "everyone").lower()
+    if policy == "everyone":
+        return True
+    if policy == "nobody":
+        return False
+    if policy == "contacts":
+        return await share_any_chat(db, starter_id, target.id)
+    return False
 
 
 async def can_see_last_seen(

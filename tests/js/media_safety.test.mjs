@@ -1,0 +1,106 @@
+// Regression tests for app/static/media-safety.js (Node built-in test runner).
+// Run: node --test tests/js/*.test.mjs
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
+import test from 'node:test';
+
+const SOURCE = fileURLToPath(new URL('../../app/static/media-safety.js', import.meta.url));
+
+function loadApi() {
+    const sandbox = {};
+    vm.runInNewContext(readFileSync(SOURCE, 'utf8'), sandbox, { filename: SOURCE });
+    assert.ok(sandbox.AethraMediaSafety, 'media-safety.js must expose AethraMediaSafety');
+    return sandbox.AethraMediaSafety;
+}
+
+const api = loadApi();
+const { sanitizeThumbDataUrl, safeMediaDimension, mediaAspectRatio } = api;
+
+test('accepts bitmap data:image URLs', () => {
+    assert.equal(
+        sanitizeThumbDataUrl('data:image/jpeg;base64,/9j/4AAQSkZJRg=='),
+        'data:image/jpeg;base64,/9j/4AAQSkZJRg=='
+    );
+    assert.equal(
+        sanitizeThumbDataUrl('  data:image/png;base64,iVBORw0KGgo=  '),
+        'data:image/png;base64,iVBORw0KGgo='
+    );
+    assert.equal(
+        sanitizeThumbDataUrl('data:image/webp;charset=utf-8;base64,UklGRg=='),
+        'data:image/webp;charset=utf-8;base64,UklGRg=='
+    );
+});
+
+test('rejects non-data and non-image URLs', () => {
+    for (const bad of [
+        'https://tracker.example/pixel.png',
+        'http://127.0.0.1:8000/static/x.jpg',
+        'javascript:alert(1)',
+        'blob:https://example/123',
+        '/static/avatars/me.png',
+        'data:text/html;base64,PHNjcmlwdD4=',
+        'data:application/octet-stream;base64,AA==',
+        'data:image',
+        'data:image/;base64,AA==',
+    ]) {
+        assert.equal(sanitizeThumbDataUrl(bad), null, bad);
+    }
+});
+
+test('rejects SVG thumbnails (active document content)', () => {
+    for (const bad of [
+        'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=',
+        'data:image/svg;base64,PHN2Zz48L3N2Zz4=',
+        'data:image/SVG+XML;base64,PHN2Zz48L3N2Zz4=',
+    ]) {
+        assert.equal(sanitizeThumbDataUrl(bad), null, bad);
+    }
+});
+
+test('rejects non-strings and empty values', () => {
+    for (const bad of [null, undefined, 42, {}, [], '', '   ']) {
+        assert.equal(sanitizeThumbDataUrl(bad), null, String(bad));
+    }
+});
+
+test('caps the data URL length', () => {
+    const tiny = 'data:image/jpeg;base64,' + 'A'.repeat(16);
+    assert.equal(sanitizeThumbDataUrl(tiny, 16), null);
+    assert.equal(sanitizeThumbDataUrl(tiny, 1024), tiny);
+    const huge = 'data:image/jpeg;base64,' + 'A'.repeat(api.MAX_THUMB_DATA_URL_LENGTH);
+    assert.equal(sanitizeThumbDataUrl(huge), null);
+});
+
+test('rejects attribute-breaking and control characters', () => {
+    for (const bad of [
+        'data:image/jpeg;base64,AA" onerror="alert(1)',
+        "data:image/jpeg;base64,AA' onerror='alert(1)",
+        'data:image/jpeg;base64,AA<script>',
+        'data:image/jpeg;base64,AA\nBB',
+        'data:image/jpeg;base64,AA\\BB',
+        'data:image/jpeg;base64,AA`BB',
+        'data:image/jpeg;base64,AA\u0000BB',
+    ]) {
+        assert.equal(sanitizeThumbDataUrl(bad), null, JSON.stringify(bad));
+    }
+});
+
+test('safeMediaDimension only accepts positive bounded numbers', () => {
+    assert.equal(safeMediaDimension(16), 16);
+    assert.equal(safeMediaDimension('1080'), 1080);
+    assert.equal(safeMediaDimension(16.4), 16);
+    for (const bad of [0, -1, NaN, Infinity, -Infinity, 100001, null, undefined, '', 'abc', {}]) {
+        assert.equal(safeMediaDimension(bad), null, String(bad));
+    }
+});
+
+test('mediaAspectRatio is empty unless both sides are valid', () => {
+    assert.equal(mediaAspectRatio({ w: 1920, h: 1080 }), '1920/1080');
+    assert.equal(mediaAspectRatio({ w: '16', h: '9' }), '16/9');
+    assert.equal(mediaAspectRatio({ w: 16, h: 0 }), '');
+    assert.equal(mediaAspectRatio({ w: '1; background:red', h: 9 }), '');
+    assert.equal(mediaAspectRatio(null), '');
+    assert.equal(mediaAspectRatio({}), '');
+});

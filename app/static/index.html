@@ -36,12 +36,21 @@
         </button>
       </div>
 
-      <div class="p-4">
+      <div class="p-4 pb-2">
         <button data-act="showNewChatModal" data-evt="click" 
                 class="w-full bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 py-3.5 rounded-2xl flex items-center justify-center gap-2 font-semibold text-base shadow-lg shadow-blue-500/30 transition-all active:scale-95">
           <i data-lucide="plus" class="w-5 h-5"></i> 
           Новый чат
         </button>
+      </div>
+
+      <div class="px-4 pb-2">
+        <div class="relative">
+          <i data-lucide="search" class="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 pointer-events-none"></i>
+          <input id="chatListSearchInput" type="search" placeholder="Поиск чатов…" autocomplete="off"
+                 data-act="onChatListSearch" data-pass="value" data-evt="input"
+                 class="w-full bg-[#1e2937] border border-slate-700 pl-9 pr-3 py-2.5 rounded-2xl text-sm outline-none focus:border-blue-500 transition-colors">
+        </div>
       </div>
 
       <div id="chatList" class="flex-1 overflow-y-auto custom-scroll px-2"></div>
@@ -213,8 +222,7 @@
         <input id="newParticipantUsername" type="text" placeholder="username"
                autocomplete="off" spellcheck="false"
                class="w-full bg-[#1e2937] border border-slate-700 pl-9 pr-10 py-3.5 rounded-2xl outline-none font-mono-id text-[15px] focus:border-blue-500 transition-colors"
-               data-act="onNewChatUsernameInput" data-pass="value" data-evt="input"
-               data-act="ncEnter" data-evt="keydown" data-key="Enter">
+               data-act="onNewChatUsernameInput" data-pass="value" data-evt="input">
         <div id="newChatSpinner" class="hidden absolute right-4 top-1/2 -translate-y-1/2 w-4 h-4 border-2 border-slate-500 border-t-blue-400 rounded-full animate-spin"></div>
       </div>
 
@@ -683,11 +691,13 @@
 
           <div class="bg-[#17212b] rounded-3xl border border-slate-800 p-6 mb-5">
             <h4 class="font-semibold mb-1">Кто может писать мне первым</h4>
-            <p class="text-slate-400 text-sm mb-4">Ограничьте, кто может начать с вами новый чат.</p>
-            <div class="flex items-center justify-between py-2">
-              <span class="text-sm">Все пользователи Aethra</span>
-              <div class="settings-toggle on" data-act="toggleClassOn" data-evt="click"></div>
-            </div>
+            <p class="text-slate-400 text-sm mb-4">Ограничьте, кто может начать с вами новый чат. Блокировки всегда сильнее этой настройки, а уже существующие чаты продолжают работать.</p>
+            <select id="settingsMessagePrivacy" data-act="settingsSaveMessagePrivacy" data-evt="change"
+                    class="w-full bg-[#1e2937] border border-slate-700 rounded-2xl px-4 py-3 text-sm outline-none focus:border-indigo-500">
+              <option value="everyone">Все пользователи</option>
+              <option value="contacts">Только люди из моих чатов</option>
+              <option value="nobody">Никто</option>
+            </select>
           </div>
 
           <div class="bg-[#17212b] rounded-3xl border border-slate-800 p-6 mb-5">
@@ -763,7 +773,7 @@
           <p class="text-slate-400 text-sm mb-8">Уведомления, оформление переписки и обои чатов.</p>
           <p class="text-xs text-slate-500 mb-5">
             Переключатели ниже сохраняются в этом браузере и реально применяются к уведомлениям
-            и индикатору «печатает». Обои чата пока визуальная заготовка — выбор не сохраняется.
+            и индикатору «печатает». Обои чата тоже сохраняются локально.
           </p>
 
           <div class="bg-[#17212b] rounded-3xl border border-slate-800 divide-y divide-slate-800 mb-5">
@@ -782,14 +792,29 @@
           </div>
 
           <div class="bg-[#17212b] rounded-3xl border border-slate-800 p-6">
-            <h4 class="font-semibold mb-4">Обои чата</h4>
+            <div class="flex items-center justify-between mb-4">
+              <h4 class="font-semibold">Обои чата</h4>
+              <button type="button" data-act="settingsResetWallpaper" data-evt="click"
+                      class="text-xs text-slate-400 hover:text-white underline">Сбросить</button>
+            </div>
             <div class="grid grid-cols-4 gap-3">
-              <div class="aspect-square rounded-2xl bg-gradient-to-br from-blue-500 via-indigo-500 to-violet-500 ring-2 ring-offset-2 ring-offset-[#121a2b] ring-blue-400 cursor-pointer"></div>
-              <div class="aspect-square rounded-2xl bg-gradient-to-br from-emerald-400 to-teal-600 cursor-pointer"></div>
-              <div class="aspect-square rounded-2xl bg-gradient-to-br from-amber-400 to-rose-500 cursor-pointer"></div>
-              <div class="aspect-square rounded-2xl bg-[#232f47] flex items-center justify-center cursor-pointer">
-                <i data-lucide="plus" class="w-5 h-5 text-slate-500"></i>
+              <button type="button" data-wallpaper="aurora" data-act="settingsPickWallpaper" data-arg="aurora" data-evt="click"
+                      title="Aurora" class="aspect-square rounded-2xl bg-gradient-to-br from-blue-500 via-indigo-500 to-violet-500 cursor-pointer"></button>
+              <button type="button" data-wallpaper="emerald" data-act="settingsPickWallpaper" data-arg="emerald" data-evt="click"
+                      title="Emerald" class="aspect-square rounded-2xl bg-gradient-to-br from-emerald-400 to-teal-600 cursor-pointer"></button>
+              <button type="button" data-wallpaper="sunset" data-act="settingsPickWallpaper" data-arg="sunset" data-evt="click"
+                      title="Sunset" class="aspect-square rounded-2xl bg-gradient-to-br from-amber-400 to-rose-500 cursor-pointer"></button>
+              <button type="button" data-wallpaper="solid" data-act="settingsPickWallpaper" data-arg="solid" data-evt="click"
+                      title="Solid" class="aspect-square rounded-2xl bg-[#232f47] cursor-pointer"></button>
+            </div>
+            <div class="mt-4 flex items-center justify-between gap-3">
+              <div>
+                <p class="text-sm font-medium">Свой цвет</p>
+                <p class="text-xs text-slate-500">Сохраняется в этом браузере</p>
               </div>
+              <input id="wallpaperCustomColor" type="color" value="#0a0f1c"
+                     data-act="settingsPickWallpaperColor" data-pass="value" data-evt="change"
+                     class="h-10 w-16 rounded-xl bg-transparent border border-slate-700 cursor-pointer">
             </div>
           </div>
         </div>
@@ -854,6 +879,7 @@
   </div>
 </div>
 
+<script src="/static/media-safety.js?v=15" defer></script>
 <script src="/static/app.js?v=15" defer></script>
 
 

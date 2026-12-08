@@ -3,7 +3,7 @@ agents.md
 Это roadmap проекта и его описание. ВСЕГДА отмечайте что сделали при каждом патче и держите его актуальным.
 
 # Aethra — ревизия статуса относительно ТЗ
-**Дата:** 2026-12-04  
+**Дата:** 2026-12-08  
 **Кодовая база:** `a0.3.x` (security harden + cookie auth; стабилизация E2.5
 закрыта 2026-12-04, тесты/CI восстановлены)
 
@@ -29,6 +29,14 @@ agents.md
 > Детали — `CODE_REVIEW.md`; changelog —
 > `CHANGES-TXTs/CHANGES-stabilization-2026-12-04.md`.
 
+> **Sprint E2 P0 продолжение 2026-12-08:** медиа-метаданные валидируются
+> (`media-safety.js`: только bounded `data:image/*` thumb, numeric w/h),
+> hydrate-лимит 3 попытки на frame, bounded 401 retry; server-side MLS
+> Welcome/Remove/relay/history-key ACL покрыты тестами (2 устройства, F5,
+> kick); reactions hydrate после смены чата и forward-медиа без «пустых»
+> пузырей. `pytest`: 54 passed + 8 JS-тестов. Changelog —
+> `CHANGES-TXTs/CHANGES-sprint-e2-p0-2026-12-08.md`.
+
 > **Правило приоритета:** нативные клиенты (Android APK / Windows exe) — **в самом конце**,
 > когда **сервер + web** доведены до рабочих production-систем (не MVP).
 > Сейчас фокус: вывести из MVP **медиа E2EE + blur**, **группы**, **reactions / forward**.
@@ -53,7 +61,7 @@ agents.md
 | Reply / edit / delete | ✅ | `reply_to_id`, `edited_at`, soft-delete all/me + crypto-shred ciphertext, WS events |
 | Reactions / forward | ✅ | Toggle+WS+hydrate ACL tests; IntegrityError-safe; forward via _sendMlsPlaintext (no input clobber); getToken refresh |
 | Голосовые сообщения | ✅ | MediaRecorder → AES-GCM → media upload → MLS/history |
-| Блокировка + last seen privacy | ✅ | `user_blocks`, `last_seen_visibility` everyone/contacts/nobody |
+| Блокировка + last seen privacy | ✅ | `user_blocks`, `last_seen_visibility` + `message_privacy` everyone/contacts/nobody |
 | Звонки WebRTC | ❌ | |
 | Боты / Telegram-совместимый API | ❌ | |
 | Premium / aliases | ❌ | |
@@ -259,12 +267,12 @@ stabilization):
 - Подробности: `CODE_REVIEW.md`; changelog —
   `CHANGES-TXTs/CHANGES-stabilization-2026-12-04.md`.
 
-### P1 — остальной web UX (после A/B/C/D)
-5. Поиск по списку чатов (поиск в открытом чате ✅)
-6. «Кто может писать первым» (поверх блоков)
-7. Исчезающие / pins — довести UX (сервер ✅)
-8. Обои чата, notification preferences
-9. Чат по @username в модалке «Новый чат»
+### P1 — остальной web UX (✅ закрыто 2026-12-08)
+5. ✅ Поиск по списку чатов (поиск в открытом чате уже был).
+6. ✅ «Кто может писать первым» (`message_privacy`, поверх блоков).
+7. ✅ Исчезающие / pins — TTL-бейдж, pin-chip превью/открепление, expired pins.
+8. ✅ Обои чата (пресеты + цвет, локально), notification preferences.
+9. ✅ Чат по @username в модалке «Новый чат» + регистронезависимый lookup.
 
 ### P2 — нативные клиенты (**только после server + web prod**)
 10. **Android APK** — Kotlin/Flutter, FCM; тот же HTTP/WS API
@@ -312,6 +320,40 @@ Web + PWA остаётся как **третий** клиент (браузер)
 
 ## 6. Реалистичный roadmap дальше
 
+### Актуальный план на 2026-12-08
+
+**Сейчас: Sprint E2 P0 continuation (A/B/C), после закрытого E2.5.**
+
+| Блок | Статус | Сделано | Осталось до production |
+|------|--------|---------|------------------------|
+| **A. Медиа E2EE + blur** | 🟢 hardening | thumb/w/h из payload валидируются (`media-safety.js`), hydrate retry ≤3 на frame, bounded 401 retry, лимит ciphertext, objectURL revoke, Node-тесты | Offload peer edge cases/UX; кэш расшифрованных медиа между полными рендерами; retry/resume загрузки; ручная проверка на реальном браузере |
+| **B. Группы / MLS** | 🟢 server-side | Welcome per-target + 2 сессии/F5, newest-first, kick-lockout, relay Commit/application ACL, history-key policy — тесты в `tests/test_mls_groups.py` | MLS Remove commit в WASM-клиенте (сейчас server ACL — source of truth); состояние группы после F5 на 2+ устройствах в браузере; admin UX; понятные ошибки лимита 50 |
+| **C. Reactions / forward** | 🟢 polish | hydrate при открытии чата + stale prune, long-press cancel/click-suppress, forward-медиа пере-загружается в целевой чат, пустые пузыри убраны, API-регрессии | WS-sync регрессия reactions, picker UX, forward в каналы, ручной мобильный прогон |
+| **D. Stabilization** | ✅ закрыто 2026-12-04 | P0 code review: KP consume, tests/CI, async I/O, repo hygiene, migrations | P1/P2 tech debt (observability, type-check, split app.js, secret rotation docs) |
+
+**P1 web UX — ✅ сделано 2026-12-08:**
+1. ✅ Поиск по списку чатов (по имени и типу чата).
+2. ✅ «Кто может писать первым»: `users.message_privacy` = everyone | contacts | nobody,
+   API + UI; блокировки сильнее настройки, существующие 1:1 чаты не блокируются.
+3. ✅ Исчезающие / pins UX: ⏱-бейдж TTL, pin-chip с превью и откреплением,
+   истёкшие pins не отдаются.
+4. ✅ Обои чата: пресеты + свой цвет, сохраняются в localStorage; notification
+   preferences сохраняются (push on/off и «печатает» применяются; текстовое
+   превью при E2EE невозможно — сервер не видит plaintext).
+5. ✅ Чат по @username в «Новый чат» (уже было) + регистронезависимый lookup.
+
+**Production gate перед нативными клиентами:**
+- Браузерный E2E smoke: F5, 2 устройства, группа 3+, медиа, реакции, forward.
+- Offload deploy verification (RPi + Tailscale + ops-мониторинг).
+- P1 observability (алерты по метрикам) и frontend type-check; split `app.js`.
+- Secret rotation docs, финальный security pass.
+
+**Потом:**
+- **Спринт F:** Android APK → Windows exe → shared design-token/UI kit.
+- **Спринт G:** публичные каналы, WebRTC-звонки, Bot API, Premium, post-quantum.
+
+**Не начинаем / вне скоупа:** нативные клиенты до production gate; Tor; relay-only zero-storage; direct-to-RPi с клиента.
+
 ### Спринт D — crypto harden + groups MLS parity
 - WASM persist Identity/Group **или** явная product-модель history-as-store
 - MLS Remove commit при kick/leave
@@ -338,6 +380,13 @@ Web + PWA остаётся как **третий** клиент (браузер)
 3. Reactions / forward → production
 4. ✅ Security baseline + tests/CI: httpOnly refresh cookie, access in-memory,
    CSP, CORS, lifespan, auth/ACL/media/KP/QR regressions
+
+> **2026-12-08 (P0 continuation):** A) thumb/w/h из расшифрованного payload
+> валидируются, hydrate retry ≤3 на frame, bounded 401 retry, размер ciphertext
+> ограничен; B) серверные MLS Welcome/Remove/relay/history-key сценарии на 2
+> устройствах и после F5 покрыты тестами; C) reactions hydrate после смены
+> чата, long-press cancel/click-suppress, forward-медиа пере-загружается в
+> целевой чат. Подробности — `CHANGES-TXTs/CHANGES-sprint-e2-p0-2026-12-08.md`.
 
 ### Спринт E2.5 — stabilization gate (P0, code review 2026-12-04) — ✅ закрыт
 1. ✅ `/api/key_packages/consume` исправлен + regression tests.
@@ -368,7 +417,7 @@ Web + PWA остаётся как **третий** клиент (браузер)
 | OpenAPI | Выкл. по умолчанию (`ENABLE_DOCS=false`) — так и оставлять в проде |
 | REQUIRE_REDIS | В prod-compose `true` — rate-limit/auth fail-closed без Redis |
 | Sample secrets | `.env` шаблон: сменить `SECRET_KEY`, `POSTGRES_PASSWORD`, сгенерировать VAPID |
-| Тесты | ✅ 35 tests (`pytest -q`) + ruff/compileall/pip check в CI; in-memory SQLite, без Redis/HIBP/сети |
+| Тесты | ✅ 54 Python tests (`pytest -q`) + 8 frontend helper tests (`node --test tests/js/*.test.mjs`) + ruff/compileall/pip check в CI; in-memory SQLite, без Redis/HIBP/сети |
 | Media offload | Prod path: compose.storage + OPS_TOKEN + check_media_status.sh; ACL/Tailscale — на стороне деплоя |
 | Blocking I/O | ✅ hot paths/media maintenance/`webpush` вынесены из event loop; inert MLS bridge subprocess удалён |
 | Repo hygiene | ✅ runtime media/avatars в `.gitignore`/`.dockerignore`, deps pinned; ⚠️ каталог всё ещё не git-репозиторий |
@@ -397,7 +446,7 @@ type-check, secret rotation docs — см. `CODE_REVIEW.md`.
 **Клиенты (APK/exe) — последние**, при готовом сервере + web.
 
 **Tor не делаем.** Security baseline: httpOnly refresh, memory access, CSP,
-CORS, lifespan. Регрессии: `pytest -q` (35 passed) + `ruff check app tests`.
+CORS, lifespan. Регрессии: `pytest -q` (54 passed) + `node --test tests/js/*.test.mjs` (8 passed) + `ruff check app tests`.
 
 Sprint E2 (media/groups/reactions) — **hardening landed + базовые тесты**.
 Дальше: UI polish groups admin / MLS multi-device → P1 observability/frontend.

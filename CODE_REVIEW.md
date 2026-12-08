@@ -244,6 +244,10 @@ once as a dedicated init job and make app startup only verify the head.
 > (`_htmlToElement()`, `app.js:4644`) for HTML produced exclusively by
 > `buildMessageBodyHtml`/`groupSenderLabelHtml`, where every user value goes
 > through `escHtml()`. Splitting `app.js` into modules is still open.
+> Media metadata from decrypted payloads is additionally validated in
+> `app/static/media-safety.js` (thumbnail must be a bounded `data:image/*`
+> bitmap URL, `w`/`h` must be finite positive numbers) before it reaches the
+> HTML builder.
 
 `app/static/app.js` is 8061 lines and contains 57 `innerHTML` assignments. Most
 interpolations are escaped (`escHtml`), but the pattern is fragile: one missed

@@ -1452,6 +1452,36 @@
         }
     }
 
+    /** Остаток TTL для исчезающего сообщения: 45с / 5м / 2ч / 3д. */
+    function formatExpiryRemaining(expiresAt) {
+        const t = Date.parse(expiresAt);
+        if (!Number.isFinite(t)) return '';
+        const left = Math.max(0, Math.round((t - Date.now()) / 1000));
+        if (left <= 0) return '0с';
+        if (left < 60) return left + 'с';
+        if (left < 3600) return Math.round(left / 60) + 'м';
+        if (left < 86400) return Math.round(left / 3600) + 'ч';
+        return Math.round(left / 86400) + 'д';
+    }
+
+    /** DOM-элемент ⏱ для времени сообщения (не HTML — без XSS-поверхности). */
+    function buildExpiryEl(expiresAt) {
+        if (!expiresAt) return null;
+        const span = document.createElement('span');
+        span.className = 'text-[10px] text-amber-400/90 ml-1';
+        span.dataset.expiresAt = String(expiresAt);
+        span.title = 'Исчезнет: ' + new Date(expiresAt).toLocaleString();
+        span.textContent = '⏱ ' + formatExpiryRemaining(expiresAt);
+        return span;
+    }
+
+    function refreshExpiryBadges() {
+        document.querySelectorAll('[data-expires-at]').forEach((el) => {
+            const left = formatExpiryRemaining(el.dataset.expiresAt);
+            el.textContent = '⏱ ' + left;
+        });
+    }
+
     async function decryptMlsMessage(msg, mlsGroupId) {
         const messageId = msg.id || msg.message_id;
         const isMine = Number(msg.from_user_id ?? msg.from_user) === Number(currentUserId);
@@ -2430,20 +2460,42 @@
         renderChatList();
     }
 
+    let _chatListQuery = '';
+
+    function onChatListSearch(value) {
+        _chatListQuery = String(value || '').trim().toLowerCase();
+        renderChatList();
+    }
+
+    function _chatMatchesSearch(chat, query) {
+        if (!query) return true;
+        const name = String(chat.name || '').toLowerCase();
+        if (name.includes(query)) return true;
+        const typeLabel = chat.chat_type === 'group'
+            ? 'группа group'
+            : chat.chat_type === 'channel'
+                ? 'канал channel'
+                : 'личный чат private';
+        return typeLabel.includes(query);
+    }
+
     function renderChatList() {
         const container = document.getElementById('chatList');
         if (!container) return;
-        if (chats.length === 0) {
+        const visibleChats = _chatListQuery
+            ? chats.filter((c) => _chatMatchesSearch(c, _chatListQuery))
+            : chats;
+        if (visibleChats.length === 0) {
             container.textContent = '';
             const empty = document.createElement('p');
-            empty.className = 'text-center text-gray-500 mt-10';
-            empty.textContent = 'Чатов пока нет';
+            empty.className = 'text-center text-gray-500 mt-10 px-4';
+            empty.textContent = chats.length === 0 ? 'Чатов пока нет' : 'Ничего не найдено';
             container.appendChild(empty);
             return;
         }
 
         const fragment = document.createDocumentFragment();
-        for (const chat of chats) {
+        for (const chat of visibleChats) {
             const unread = unreadByChat[chat.id] || 0;
             const prev = chatPreview[chat.id];
             const isGroup = chat.chat_type === 'group';
@@ -3004,6 +3056,13 @@
     // Полный файл: AES-GCM ciphertext на /api/media/{id}.
 
     const MEDIA_MAX_BYTES = 20 * 1024 * 1024; // клиентский лимит до шифрования
+    const MEDIA_MAX_CIPHERTEXT_BYTES = 25 * 1024 * 1024 + 64 * 1024; // серверный лимит + GCM tag
+    const MEDIA_HYDRATE_MAX_ATTEMPTS = 3;
+    // Валидация метаданных из расшифрованного (но недоверенного) payload.
+    // media-safety.js грузится до app.js; если его нет — fail closed.
+    const _mediaSafety = (typeof window !== 'undefined' && window.AethraMediaSafety) || {};
+    const sanitizeThumbDataUrl = _mediaSafety.sanitizeThumbDataUrl || (() => null);
+    const mediaAspectRatio = _mediaSafety.mediaAspectRatio || (() => '');
     let pendingAttachments = []; // { file, kind, thumbDataUrl, objectUrl, w, h }
 
     function parseMessageContent(plaintext) {
@@ -3221,19 +3280,28 @@
     }
     window.revokeAllMediaUrls = revokeAllMediaUrls;
 
-    async function fetchAndDecryptMedia(mediaMeta) {
+    async function fetchAndDecryptMedia(mediaMeta, { authRetried = false } = {}) {
         const res = await fetch(`/api/media/${encodeURIComponent(mediaMeta.id)}`, {
             credentials: 'include',
             headers: { Authorization: `Bearer ${getToken()}` },
         });
-        if (res.status === 401) {
+        if (res.status === 401 && !authRetried) {
             const nt = await refreshAccessToken();
             if (nt) {
-                return fetchAndDecryptMedia(mediaMeta);
+                // One retry only: a server that keeps answering 401 must not
+                // turn this into unbounded recursion.
+                return fetchAndDecryptMedia(mediaMeta, { authRetried: true });
             }
         }
         if (!res.ok) throw new Error('Не удалось скачать файл (' + res.status + ')');
+        const declared = Number(res.headers.get('content-length'));
+        if (Number.isFinite(declared) && declared > MEDIA_MAX_CIPHERTEXT_BYTES) {
+            throw new Error('Файл слишком большой');
+        }
         const buf = await res.arrayBuffer();
+        if (buf.byteLength > MEDIA_MAX_CIPHERTEXT_BYTES) {
+            throw new Error('Файл слишком большой');
+        }
         return decryptMediaBytes(buf, mediaMeta.key, mediaMeta.iv);
     }
 
@@ -3371,15 +3439,16 @@
                     </div>
                   </div>`);
             } else if (kind === 'image' || kind === 'video') {
-                const ratio = (m.w && m.h) ? `aspect-ratio:${m.w}/${m.h};` : '';
-                const thumb = m.thumb
-                    ? `<img class="media-thumb" src="${m.thumb.replace(/"/g, '&quot;')}" alt="">`
+                const aspect = mediaAspectRatio(m);
+                const thumbUrl = sanitizeThumbDataUrl(m.thumb);
+                const thumb = thumbUrl
+                    ? `<img class="media-thumb" src="${escHtml(thumbUrl)}" alt="">`
                     : '';
                 const mediaTag = kind === 'image'
                     ? `<img class="media-full opacity-0 transition-opacity duration-300" data-media-full alt="">`
                     : `<video class="media-full opacity-0 transition-opacity duration-300" data-media-full controls playsinline></video>`;
                 parts.push(`
-                  <div class="media-frame" data-aspect="${m.w && m.h ? `${m.w}/${m.h}` : ''}" data-media-id="${escHtml(m.id)}" data-msg-id="${msgId || ''}">
+                  <div class="media-frame" data-aspect="${aspect}" data-media-id="${escHtml(m.id)}" data-msg-id="${msgId || ''}">
                     ${thumb}
                     ${mediaTag}
                     <div class="media-spinner" data-media-spinner>
@@ -3405,10 +3474,18 @@
             } else {
                 parts.push(`<div class="message-text">${escHtml(content.text)}</div>`);
             }
-        } else if (!content.media) {
-            parts.push(`<div class="message-text">${escHtml('')}</div>`);
         }
         return parts.join('');
+    }
+
+    /** Пустой/невалидный content не должен превращаться в пустой пузырь. */
+    function hasRenderableBody(content) {
+        if (!content) return false;
+        if (content.text && String(content.text).length) return true;
+        if (content.media && content.media.id) return true;
+        if (content.reply_to) return true;
+        if (content.forwarded) return true;
+        return false;
     }
 
     /** После вставки HTML — подгрузить и расшифровать full media. */
@@ -3417,100 +3494,151 @@
         try {
           for (const frame of (container || document).querySelectorAll('.media-frame[data-aspect]')) {
             const a = frame.getAttribute('data-aspect');
-            if (a && a.includes('/')) frame.style.aspectRatio = a.replace('/', ' / ');
+            // Only "digits/digits" from mediaAspectRatio(); never feed
+            // attacker text into the CSSOM.
+            if (a && /^\d+\/\d+$/.test(a)) frame.style.aspectRatio = a.replace('/', ' / ');
           }
         } catch (_) {}
 
         if (!container) return;
-        const frames = container.querySelectorAll('[data-media-id]');
+        const frames = Array.from(container.querySelectorAll('[data-media-id]'));
         for (const frame of frames) {
             const mediaId = frame.getAttribute('data-media-id');
             const msgId = frame.getAttribute('data-msg-id');
             const content = contentByMsgId[msgId] || contentByMsgId[String(msgId)];
             if (!content?.media || content.media.id !== mediaId) continue;
-            const m = content.media;
-            try {
-                const plain = await fetchAndDecryptMedia(m);
-                const blob = new Blob([plain], { type: m.mime || 'application/octet-stream' });
-                const url = trackMediaUrl(URL.createObjectURL(blob));
-                const full = frame.querySelector('[data-media-full]');
-                const thumb = frame.querySelector('.media-thumb');
-                const spinner = frame.querySelector('[data-media-spinner]');
-                if (full) {
-                    full.src = url;
-                    const reveal = () => {
-                        full.classList.remove('opacity-0');
-                        if (thumb) thumb.classList.add('hidden-thumb');
-                        if (spinner) spinner.remove();
-                    };
-                    full.onload = reveal;
-                    if (full.tagName === 'VIDEO' || full.tagName === 'AUDIO') {
-                        full.onloadeddata = reveal;
-                        full.onloadedmetadata = () => {
-                            reveal();
-                            if (full.tagName === 'AUDIO' && Number.isFinite(full.duration)) {
-                                const durEl = frame.querySelector('[data-voice-dur]');
-                                if (durEl && !m.duration) durEl.textContent = formatVoiceDuration(full.duration);
-                            }
-                        };
-                    }
-                    if (full.tagName === 'IMG' && full.complete) reveal();
-                    // voice play/pause
-                    const playBtn = frame.querySelector('[data-voice-play]');
-                    if (playBtn && full.tagName === 'AUDIO') {
-                        playBtn.onclick = (ev) => {
-                            ev.stopPropagation();
-                            if (full.paused) {
-                                document.querySelectorAll('audio[data-media-full]').forEach(a => {
-                                    if (a !== full) { try { a.pause(); } catch (_) {} }
-                                });
-                                full.play();
-                                setLucideIcon(playBtn, 'pause', 'w-4 h-4');
-                            } else {
-                                full.pause();
-                                setLucideIcon(playBtn, 'play', 'w-4 h-4');
-                            }
-                            if (window.lucide) lucide.createIcons();
-                        };
-                        full.onended = () => {
-                            setLucideIcon(playBtn, 'play', 'w-4 h-4');
-                        };
-                        // spinner can go away once src set
-                        if (spinner) spinner.remove();
-                    }
-                }
-                const dl = frame.querySelector('[data-media-download]');
-                if (dl) {
-                    dl.onclick = () => {
-                        const a = document.createElement('a');
-                        a.href = url;
-                        a.download = m.name || 'file';
-                        a.click();
-                    };
-                }
-            } catch (e) {
-                console.error('media hydrate failed', e);
-                const spinner = frame.querySelector('[data-media-spinner]');
-                if (spinner) {
-                    spinner.textContent = '';
-                    const btn = document.createElement('button');
-                    btn.type = 'button';
-                    btn.className = 'text-xs text-red-300 underline';
-                    btn.dataset.mediaRetry = '';
-                    btn.textContent = 'Повторить';
-                    spinner.appendChild(btn);
-                    btn.onclick = (ev) => {
-                        ev.stopPropagation();
-                        spinner.textContent = '';
-                        const spin = document.createElement('div');
-                        spin.className = 'w-8 h-8 border-2 border-white/30 border-t-white rounded-full animate-spin';
-                        spinner.appendChild(spin);
-                        hydrateMediaIn(container, contentByMsgId);
-                    };
-                }
-            }
+            await hydrateMediaFrame(frame, content.media);
         }
         if (window.lucide) lucide.createIcons();
+    }
+
+    /** Spinner/retry area одного media-frame. */
+    function _setMediaFeedback(frame, mode, mediaMeta) {
+        const spinner = frame.querySelector('[data-media-spinner]');
+        if (!spinner) return;
+        spinner.textContent = '';
+        if (mode === 'spinner') {
+            const spin = document.createElement('div');
+            spin.className = 'w-8 h-8 border-2 border-white/30 border-t-white rounded-full animate-spin';
+            spinner.appendChild(spin);
+            return;
+        }
+        const attempts = Number(frame.getAttribute('data-media-attempts') || 0);
+        if (attempts >= MEDIA_HYDRATE_MAX_ATTEMPTS) {
+            const span = document.createElement('span');
+            span.className = 'text-xs text-red-300';
+            span.textContent = 'Не удалось загрузить';
+            spinner.appendChild(span);
+            return;
+        }
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'text-xs text-red-300 underline';
+        btn.textContent = 'Повторить';
+        spinner.appendChild(btn);
+        btn.onclick = (ev) => {
+            ev.stopPropagation();
+            btn.disabled = true;
+            hydrateMediaFrame(frame, mediaMeta);
+        };
+    }
+
+    /**
+     * Один media-frame. Состояние живёт на элементе (loading/done/error), так
+     * что повторный hydrate не перекачивает уже показанные вложения и не
+     * плодит objectURL; после MEDIA_HYDRATE_MAX_ATTEMPTS retry больше нет.
+     */
+    async function hydrateMediaFrame(frame, mediaMeta) {
+        if (!frame || !frame.isConnected || !mediaMeta || !mediaMeta.id) return;
+        const state = frame.getAttribute('data-media-state');
+        if (state === 'loading' || state === 'done') return;
+        const attempts = Number(frame.getAttribute('data-media-attempts') || 0);
+        if (attempts >= MEDIA_HYDRATE_MAX_ATTEMPTS) {
+            _setMediaFeedback(frame, 'error', mediaMeta);
+            return;
+        }
+        frame.setAttribute('data-media-attempts', String(attempts + 1));
+        frame.setAttribute('data-media-state', 'loading');
+        _setMediaFeedback(frame, 'spinner');
+
+        const fail = () => {
+            if (!frame.isConnected) return;
+            if (frame.getAttribute('data-media-state') === 'done') return;
+            frame.setAttribute('data-media-state', 'error');
+            _setMediaFeedback(frame, 'error', mediaMeta);
+        };
+
+        try {
+            const plain = await fetchAndDecryptMedia(mediaMeta);
+            if (!frame.isConnected) return;
+            const blob = new Blob([plain], { type: mediaMeta.mime || 'application/octet-stream' });
+            const url = trackMediaUrl(URL.createObjectURL(blob));
+            const full = frame.querySelector('[data-media-full]');
+            const thumb = frame.querySelector('.media-thumb');
+            const spinner = frame.querySelector('[data-media-spinner]');
+            const dl = frame.querySelector('[data-media-download]');
+            if (dl) {
+                dl.onclick = () => {
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = mediaMeta.name || 'file';
+                    a.click();
+                };
+            }
+            if (!full) {
+                frame.setAttribute('data-media-state', 'done');
+                return;
+            }
+            full.src = url;
+            const reveal = () => {
+                full.classList.remove('opacity-0');
+                if (thumb) thumb.classList.add('hidden-thumb');
+                if (spinner) spinner.remove();
+                frame.setAttribute('data-media-state', 'done');
+            };
+            full.onload = reveal;
+            full.onerror = fail;
+            if (full.tagName === 'VIDEO' || full.tagName === 'AUDIO') {
+                full.onloadeddata = reveal;
+                full.onloadedmetadata = () => {
+                    reveal();
+                    if (full.tagName === 'AUDIO' && Number.isFinite(full.duration)) {
+                        const durEl = frame.querySelector('[data-voice-dur]');
+                        if (durEl && !mediaMeta.duration) {
+                            durEl.textContent = formatVoiceDuration(full.duration);
+                        }
+                    }
+                };
+            }
+            if (full.tagName === 'IMG' && full.complete) reveal();
+            // voice play/pause
+            const playBtn = frame.querySelector('[data-voice-play]');
+            if (playBtn && full.tagName === 'AUDIO') {
+                playBtn.onclick = (ev) => {
+                    ev.stopPropagation();
+                    if (full.paused) {
+                        document.querySelectorAll('audio[data-media-full]').forEach(a => {
+                            if (a !== full) { try { a.pause(); } catch (_) {} }
+                        });
+                        full.play();
+                        setLucideIcon(playBtn, 'pause', 'w-4 h-4');
+                    } else {
+                        full.pause();
+                        setLucideIcon(playBtn, 'play', 'w-4 h-4');
+                    }
+                    if (window.lucide) lucide.createIcons();
+                };
+                full.onended = () => {
+                    setLucideIcon(playBtn, 'play', 'w-4 h-4');
+                };
+                // spinner can go away once src set
+                if (spinner) spinner.remove();
+                frame.setAttribute('data-media-state', 'done');
+            }
+        } catch (e) {
+            console.error('media hydrate failed', e);
+            fail();
+        }
     }
 
 
@@ -4704,6 +4832,7 @@ async function renderMessages(messages) {
         } catch (e) {}
         const content = parseMessageContent(displayText);
         contentByMsgId[String(msg.id)] = content;
+        if (!hasRenderableBody(content)) continue;
         let bodyHtml = (displayText === "[Расшифровка...]" || displayText === "[Не удалось расшифровать]")
             ? `<div class="message-text">${escHtml(displayText)}</div>`
             : buildMessageBodyHtml(content, msg.id);
@@ -4741,6 +4870,8 @@ async function renderMessages(messages) {
         }
         const statusEl = buildStatusEl(msg.status || 'sent', msg.chat_id || selectedChatId);
         if (statusEl) timeDiv.appendChild(statusEl);
+        const expiryEl = buildExpiryEl(msg.expires_at);
+        if (expiryEl) timeDiv.appendChild(expiryEl);
 
         bubble.appendChild(timeDiv);
         div.appendChild(bubble);
@@ -4748,6 +4879,9 @@ async function renderMessages(messages) {
     }
 
     container.textContent = '';
+    // Old frame elements are detached now: their blob: URLs are safe to free
+    // (hydrateMediaIn below only creates URLs for the new frames).
+    revokeAllMediaUrls();
     container.appendChild(fragment);
     scrollMessagesToEnd(true);
     container.scrollTop = container.scrollHeight;
@@ -4826,6 +4960,7 @@ async function renderNewMessage(msg) {
         return;
     } else {
         content = parseMessageContent(displayText);
+        if (!hasRenderableBody(content)) return;
         bodyHtml = (displayText === "[Расшифровка...]" || displayText === "[Не удалось расшифровать]")
             ? `<div class="message-text">${escHtml(displayText)}</div>`
             : buildMessageBodyHtml(content, messageId);
@@ -4863,6 +4998,8 @@ async function renderNewMessage(msg) {
     }
     const statusEl = buildStatusEl(msg.status || 'sent', msg.chat_id || selectedChatId);
     if (statusEl) timeDiv.appendChild(statusEl);
+    const expiryEl = buildExpiryEl(msg.expires_at);
+    if (expiryEl) timeDiv.appendChild(expiryEl);
 
     bubble.appendChild(timeDiv);
     div.appendChild(bubble);
@@ -5003,7 +5140,17 @@ async function renderNewMessage(msg) {
       if (spinner) spinner.classList.add('hidden');
       setNewChatMode('private');
       document.getElementById('newChatModal').classList.remove('hidden');
-      if (input) setTimeout(() => input.focus(), 50);
+      if (input) {
+        // Enter = «добавить в группу» / «создать личный чат». Раньше это был
+        // второй data-act на input, но дубли атрибутов HTML игнорируются.
+        input.onkeydown = (e) => {
+          if (e.key !== 'Enter') return;
+          e.preventDefault();
+          if (_ncMode === 'group') addResolvedToGroup();
+          else if (_ncMode === 'private') createNewChat();
+        };
+        setTimeout(() => input.focus(), 50);
+      }
     }
 
     function hideNewChatModal() {
@@ -6558,14 +6705,32 @@ function showUserProfile(user) {
       } catch (e) { console.error(e); }
     }
 
+    async function settingsSaveMessagePrivacy() {
+      const sel = document.getElementById('settingsMessagePrivacy');
+      if (!sel || !token) return;
+      try {
+        const res = await fetch('/api/users/me/privacy/messages', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ message_privacy: sel.value }),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          alert(err.detail || 'Не удалось сохранить');
+        }
+      } catch (e) { console.error(e); }
+    }
+
     async function loadLastSeenPrivacySetting() {
       const sel = document.getElementById('settingsLastSeenVisibility');
-      if (!sel || !token) return;
+      const msgSel = document.getElementById('settingsMessagePrivacy');
+      if ((!sel && !msgSel) || !token) return;
       try {
         const res = await fetch('/api/users/me', { headers: { Authorization: `Bearer ${token}` } });
         if (!res.ok) return;
         const me = await res.json();
-        if (me.last_seen_visibility) sel.value = me.last_seen_visibility;
+        if (sel && me.last_seen_visibility) sel.value = me.last_seen_visibility;
+        if (msgSel) msgSel.value = me.message_privacy || 'everyone';
       } catch (_) {}
     }
 
@@ -6798,18 +6963,57 @@ function showUserProfile(user) {
 
         // Long-press на тач (мобилки без ПКМ)
         let _lpTimer = null;
+        let _lpStart = null;
+        let _lpOpenedAt = 0;
+        const cancelLongPress = () => {
+            if (_lpTimer) {
+                clearTimeout(_lpTimer);
+                _lpTimer = null;
+            }
+            _lpStart = null;
+        };
         container.addEventListener('touchstart', (e) => {
+            cancelLongPress();
             if (e.touches.length !== 1) return;
             const t = e.touches[0];
+            const target = e.target;
+            _lpStart = { x: t.clientX, y: t.clientY };
             _lpTimer = setTimeout(() => {
                 _lpTimer = null;
-                if (openMenu(e, t.clientX, t.clientY)) {
-                    e.preventDefault();
+                const start = _lpStart;
+                _lpStart = null;
+                if (!start) return;
+                // e.target сохраняется, но сам TouchEvent уже неактуален;
+                // openMenu нужен только target + координаты.
+                if (openMenu({ target }, start.x, start.y)) {
+                    // Следующий synthetic click после touchend не должен
+                    // немедленно закрыть только что открытое меню.
+                    _lpOpenedAt = Date.now();
+                    try { if (navigator.vibrate) navigator.vibrate(10); } catch (_) {}
                 }
             }, 500);
         }, { passive: true });
-        container.addEventListener('touchend', () => { if (_lpTimer) clearTimeout(_lpTimer); });
-        container.addEventListener('touchmove', () => { if (_lpTimer) clearTimeout(_lpTimer); });
+        container.addEventListener('touchmove', (e) => {
+            if (!_lpTimer || !_lpStart) return;
+            const t = e.touches[0];
+            if (!t) {
+                cancelLongPress();
+                return;
+            }
+            // Палец сдвинулся — это скролл, а не долгое нажатие.
+            if (Math.abs(t.clientX - _lpStart.x) > 10 || Math.abs(t.clientY - _lpStart.y) > 10) {
+                cancelLongPress();
+            }
+        }, { passive: true });
+        container.addEventListener('touchend', cancelLongPress);
+        container.addEventListener('touchcancel', cancelLongPress);
+        container.addEventListener('click', (e) => {
+            if (_lpOpenedAt && Date.now() - _lpOpenedAt < 700) {
+                e.preventDefault();
+                e.stopPropagation();
+                _lpOpenedAt = 0;
+            }
+        }, true);
     }
 
     // ==================== Действия ====================
@@ -6904,12 +7108,14 @@ function showUserProfile(user) {
     async function refreshPinsBar() {
         const bar = document.getElementById('pinsBar');
         if (!bar || !selectedChatId || !token) return;
+        const chatIdAtStart = Number(selectedChatId);
         try {
             const res = await fetch(`/api/messages/chat/${selectedChatId}/pins`, {
                 headers: { Authorization: `Bearer ${token}` },
             });
             if (!res.ok) return;
             const data = await res.json();
+            if (Number(selectedChatId) !== chatIdAtStart) return; // чат переключили
             _pinsCache = data.pins || [];
             if (!_pinsCache.length) {
                 bar.classList.add('hidden');
@@ -6919,14 +7125,30 @@ function showUserProfile(user) {
             bar.classList.remove('hidden');
             bar.textContent = '';
             for (const p of _pinsCache) {
-                const btn = document.createElement('button');
-                btn.type = 'button';
-                btn.className = 'pin-chip';
-                btn.dataset.act = 'scrollToMessage';
-                btn.dataset.arg = String(p.message_id);
-                btn.dataset.evt = 'click';
-                btn.textContent = `📌 #${p.message_id}`;
-                bar.appendChild(btn);
+                const chip = document.createElement('span');
+                chip.className = 'pin-chip inline-flex items-center gap-1 max-w-[14rem]';
+
+                const open = document.createElement('button');
+                open.type = 'button';
+                open.className = 'truncate text-left';
+                open.dataset.act = 'scrollToMessage';
+                open.dataset.arg = String(p.message_id);
+                open.dataset.evt = 'click';
+                open.title = `Перейти к сообщению #${p.message_id}`;
+                open.textContent = '📌 ' + _pinPreviewText(p.message_id);
+                chip.appendChild(open);
+
+                const unpin = document.createElement('button');
+                unpin.type = 'button';
+                unpin.className = 'shrink-0 opacity-70 hover:opacity-100';
+                unpin.dataset.act = 'unpinMessageFromBar';
+                unpin.dataset.arg = String(p.message_id);
+                unpin.dataset.evt = 'click';
+                unpin.title = 'Открепить';
+                unpin.textContent = '×';
+                chip.appendChild(unpin);
+
+                bar.appendChild(chip);
             }
             // mark bubbles
             for (const p of _pinsCache) applyPinUi(p.message_id, true);
@@ -6934,6 +7156,47 @@ function showUserProfile(user) {
             console.warn('pins', e);
         }
     }
+
+    /** Текст-превью для pin-chip: сервер ciphertext не расшифровывает. */
+    function _pinPreviewText(messageId) {
+        const cached = mlsPlaintextCache[messageId] ?? mlsPlaintextCache[String(messageId)];
+        if (!cached) return `#${messageId}`;
+        const c = parseMessageContent(cached);
+        let text = String(c.text || '').trim();
+        if (!text && c.media) {
+            const mime = String(c.media.mime || '');
+            text = mime.startsWith('image/') ? 'Фото'
+                : mime.startsWith('video/') ? 'Видео'
+                : mime.startsWith('audio/') ? 'Голосовое'
+                : 'Файл';
+        }
+        if (!text) text = `#${messageId}`;
+        return text.length > 34 ? text.slice(0, 34) + '…' : text;
+    }
+
+    async function unpinMessageFromBar(messageId) {
+        if (!token || messageId == null) return;
+        try {
+            const res = await fetch(`/api/messages/message/${messageId}/pin`, {
+                method: 'DELETE',
+                headers: { Authorization: `Bearer ${token}` },
+            });
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                alert(err.detail || 'Не удалось открепить сообщение');
+                return;
+            }
+            applyPinUi(messageId, false);
+            const m = (messagesCache[selectedChatId] || []).find(
+                (x) => String(x.id || x.message_id) === String(messageId)
+            );
+            if (m) m.pinned_at = null;
+            await refreshPinsBar();
+        } catch (e) {
+            console.error(e);
+        }
+    }
+    window.unpinMessageFromBar = unpinMessageFromBar;
 
     function scrollToMessage(messageId) {
         const el = document.querySelector(`[data-message-id="${messageId}"]`);
@@ -7059,6 +7322,7 @@ function showUserProfile(user) {
         }
     }
 
+    let _reactionsHydratedChat = null;
     async function loadChatReactions(chatId) {
         if (!token || chatId == null) return;
         try {
@@ -7068,10 +7332,28 @@ function showUserProfile(user) {
             });
             if (!res.ok) return;
             const data = await res.json();
+            // Чат успели переключить, пока шёл запрос — ответ уже не актуален.
+            if (Number(chatId) !== Number(selectedChatId)) return;
             const messages = data.messages || {};
+            if (Number(_reactionsHydratedChat) !== Number(chatId)) {
+                // Другой чат: кэш реакций прошлого чата не должен протекать сюда.
+                for (const key of Object.keys(_reactionsByMsg)) delete _reactionsByMsg[key];
+                _reactionsHydratedChat = Number(chatId);
+            }
+            // Сервер авторитетен: убираем записи, которых больше нет (последнюю
+            // реакцию могли снять с другого устройства), и перерисовываем все
+            // видимые сообщения, чтобы старые chip'ы исчезли.
+            for (const key of Object.keys(_reactionsByMsg)) {
+                if (!(key in messages)) delete _reactionsByMsg[key];
+            }
             for (const [mid, list] of Object.entries(messages)) {
                 _reactionsByMsg[String(mid)] = list;
-                renderReactionsForMessage(mid);
+            }
+            const container = document.getElementById('messagesContainer');
+            if (container) {
+                for (const el of container.querySelectorAll('[data-message-id]')) {
+                    renderReactionsForMessage(el.getAttribute('data-message-id'));
+                }
             }
         } catch (e) {
             console.warn('loadChatReactions', e);
@@ -7193,9 +7475,14 @@ function showUserProfile(user) {
         } catch (_) {
             contentObj = { t: 'text', text: String(plain) };
         }
+        const hasBody = hasRenderableBody(contentObj);
         contentObj.forwarded = true;
         contentObj.forwarded_from_message_id = srcId;
         contentObj.forwarded_from_chat_id = srcChat;
+        if (!hasBody) {
+            alert('Нечего пересылать: сообщение пустое');
+            return;
+        }
 
         const targetChat = (chats || []).find((c) => Number(c.id) === Number(targetChatId));
         if (!targetChat) {
@@ -7211,11 +7498,41 @@ function showUserProfile(user) {
                 alert('В целевом чате нет канала шифрования');
                 return;
             }
+            // Media is encrypted under a per-file key and its server row is
+            // bound to the source chat's ACL. A forwarded media bubble that
+            // reuses the old id would be undownloadable in the target chat
+            // ("empty" bubble), so decrypt → re-encrypt → re-upload first.
+            if (contentObj.media && contentObj.media.id) {
+                try {
+                    const plainMedia = await fetchAndDecryptMedia(contentObj.media);
+                    const enc = await encryptMediaBytes(plainMedia);
+                    const up = await uploadEncryptedMedia(Number(targetChatId), enc.ciphertext, {
+                        onProgress: (r) => setUploadProgress(
+                            true, `Пересылка вложения… ${Math.round(r * 100)}%`, r
+                        ),
+                    });
+                    contentObj.media = {
+                        ...contentObj.media,
+                        id: up.id,
+                        key: enc.keyB64,
+                        iv: enc.ivB64,
+                        size: up.size != null ? up.size : contentObj.media.size,
+                    };
+                } catch (mediaErr) {
+                    console.error('forward media failed', mediaErr);
+                    alert('Не удалось переслать вложение');
+                    return;
+                } finally {
+                    setUploadProgress(false);
+                }
+            }
             selectedChatId = Number(targetChatId);
             selectedMlsGroupId = targetChat.mls_group_id;
+            const srcIdNum = Number(srcId);
+            const srcChatNum = Number(srcChat);
             window._pendingForwardMeta = {
-                forwarded_from_message_id: Number(srcId),
-                forwarded_from_chat_id: Number(srcChat),
+                forwarded_from_message_id: Number.isFinite(srcIdNum) ? srcIdNum : undefined,
+                forwarded_from_chat_id: Number.isFinite(srcChatNum) ? srcChatNum : undefined,
             };
             // Always send structured JSON (preserves media refs + forwarded flag)
             const plain = JSON.stringify(contentObj);
@@ -8003,6 +8320,8 @@ function showUserProfile(user) {
     }
 
     // ==================== INIT ====================
+    applyChatWallpaper();
+    setInterval(refreshExpiryBadges, 30000);
     lucide.createIcons();
     document.addEventListener('visibilitychange', () => {
         if (!document.hidden && token) {
@@ -8067,8 +8386,61 @@ function showUserProfile(user) {
     }
     
     // ==================== SETTINGS ====================
-    // См. aethra-design-description.md, п.1. Остальные пункты (перенос QR/логаута,
-    // поиск чата по @username, реальная смена username) — отдельные шаги.
+    // Обои чата: локальная настройка браузера (сервер не должен знать о
+    // оформлении). Значение — id пресета или "color:#rrggbb".
+    const WALLPAPER_KEY = 'aethra_chat_wallpaper';
+    const WALLPAPER_PRESETS = {
+      aurora: 'linear-gradient(135deg, #2563eb 0%, #6366f1 50%, #8b5cf6 100%)',
+      emerald: 'linear-gradient(135deg, #34d399 0%, #0d9488 100%)',
+      sunset: 'linear-gradient(135deg, #fbbf24 0%, #f43f5e 100%)',
+      solid: '#232f47',
+    };
+    const WALLPAPER_COLOR_RE = /^#[0-9a-f]{6}$/i;
+
+    function getChatWallpaper() {
+      try { return localStorage.getItem(WALLPAPER_KEY) || ''; } catch (_) { return ''; }
+    }
+
+    function applyChatWallpaper() {
+      const container = document.getElementById('messagesContainer');
+      const value = getChatWallpaper();
+      let css = '';
+      if (value.startsWith('color:')) {
+        const hex = value.slice(6);
+        if (WALLPAPER_COLOR_RE.test(hex)) css = hex;
+      } else if (WALLPAPER_PRESETS[value]) {
+        css = WALLPAPER_PRESETS[value];
+      }
+      if (container) container.style.background = css;
+      document.querySelectorAll('[data-wallpaper]').forEach((el) => {
+        const on = el.dataset.wallpaper === value;
+        el.style.outline = on ? '2px solid #60a5fa' : '';
+        el.style.outlineOffset = on ? '2px' : '';
+      });
+      const colorInput = document.getElementById('wallpaperCustomColor');
+      if (colorInput && value.startsWith('color:') && WALLPAPER_COLOR_RE.test(value.slice(6))) {
+        colorInput.value = value.slice(6);
+      }
+    }
+
+    function settingsPickWallpaper(id) {
+      if (!WALLPAPER_PRESETS[id]) return;
+      try { localStorage.setItem(WALLPAPER_KEY, id); } catch (_) {}
+      applyChatWallpaper();
+    }
+
+    function settingsPickWallpaperColor(value) {
+      const hex = String(value || '');
+      if (!WALLPAPER_COLOR_RE.test(hex)) return;
+      try { localStorage.setItem(WALLPAPER_KEY, 'color:' + hex.toLowerCase()); } catch (_) {}
+      applyChatWallpaper();
+    }
+
+    function settingsResetWallpaper() {
+      try { localStorage.removeItem(WALLPAPER_KEY); } catch (_) {}
+      applyChatWallpaper();
+    }
+
     function openSettings() {
       loadSettingsBlocked(); loadLastSeenPrivacySetting();
 

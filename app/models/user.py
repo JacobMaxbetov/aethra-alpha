@@ -18,5 +18,9 @@ class User(Base):
     # everyone | contacts | nobody  (contacts = есть общий private-чат)
     last_seen_at = Column(DateTime(timezone=True), nullable=True)
     last_seen_visibility = Column(String(20), nullable=False, server_default="everyone")
+
+    # Who may start a new chat with me: everyone | contacts | nobody.
+    # Blocks always win; existing chats keep working.
+    message_privacy = Column(String(20), nullable=False, server_default="everyone")
     
     created_at = Column(DateTime(timezone=True), server_default=func.now())

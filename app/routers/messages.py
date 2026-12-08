@@ -4,7 +4,7 @@ import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, desc, func
+from sqlalchemy import select, desc, func, or_
 from sqlalchemy.exc import IntegrityError
 
 from app.core.database import get_db
@@ -606,7 +606,7 @@ async def get_message_reactions(
 ):
     result = await db.execute(select(Message).where(Message.id == message_id))
     msg = result.scalar_one_or_none()
-    if not msg:
+    if not msg or msg.is_deleted:
         raise HTTPException(404, "Сообщение не найдено")
     await _require_chat_member(db, msg.chat_id, current_user.id)
 
@@ -632,7 +632,13 @@ async def get_chat_reactions(
     await _require_chat_member(db, chat_id, current_user.id)
     rows = (
         await db.execute(
-            select(MessageReaction).where(MessageReaction.chat_id == chat_id)
+            select(MessageReaction)
+            .join(Message, Message.id == MessageReaction.message_id)
+            .where(
+                MessageReaction.chat_id == chat_id,
+                Message.chat_id == chat_id,
+                Message.is_deleted == 0,
+            )
         )
     ).scalars().all()
     by_msg: dict[int, list] = {}
@@ -749,6 +755,11 @@ async def list_pinned_messages(
             Message.chat_id == chat_id,
             Message.pinned_at.isnot(None),
             Message.is_deleted == 0,
+            # Исчезающее сообщение не должно висеть в закреплённых после TTL.
+            or_(
+                Message.expires_at.is_(None),
+                Message.expires_at > datetime.now(timezone.utc),
+            ),
         )
         .order_by(Message.pinned_at.desc())
         .limit(MAX_PINS_PER_CHAT)

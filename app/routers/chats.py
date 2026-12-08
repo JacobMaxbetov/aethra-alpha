@@ -125,13 +125,34 @@ async def create_chat(
     if not data.participant_ids:
         raise HTTPException(400, "Укажите хотя бы одного участника")
 
-    from app.services.privacy import is_blocked_either_way
+    from app.services.privacy import is_blocked_either_way, can_start_chat, find_private_chat
 
     for pid in data.participant_ids:
         if int(pid) == int(current_user.id):
             continue
         if await is_blocked_either_way(db, current_user.id, int(pid)):
             raise HTTPException(403, "Нельзя создать чат: пользователь в блокировке")
+
+    unique_others = {int(x) for x in data.participant_ids if int(x) != int(current_user.id)}
+    if len(unique_others) == 1:
+        target_id = next(iter(unique_others))
+        # Уже существующий 1:1 чат всегда доступен: privacy ограничивает
+        # только начало НОВОГО разговора, а не продолжение старого.
+        existing_id = await find_private_chat(db, current_user.id, target_id)
+        if existing_id is not None:
+            existing_chat = await db.get(Chat, int(existing_id))
+            if existing_chat is not None:
+                mls_res = await db.execute(
+                    select(MLSGroup).where(MLSGroup.chat_id == existing_chat.id)
+                )
+                return await _chat_payload(
+                    db, existing_chat, current_user.id, mls_res.scalar_one_or_none()
+                )
+        target = await db.get(User, target_id)
+        if target is not None and not await can_start_chat(db, current_user.id, target):
+            raise HTTPException(
+                403, "Пользователь ограничил, кто может писать ему первым"
+            )
 
     all_ids = list(set([int(current_user.id)] + [int(x) for x in data.participant_ids]))
     if len(all_ids) > MAX_GROUP_MEMBERS:

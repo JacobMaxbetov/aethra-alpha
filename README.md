@@ -32,13 +32,16 @@ python3 -m venv .venv
 . .venv/bin/activate
 pip install -r requirements.txt -r requirements-test.txt
 pytest -q
+node --test tests/js/*.test.mjs
 ruff check app tests
 ```
 
 Tests use in-memory SQLite and never contact Redis, HIBP or a storage peer. They
 cover auth/refresh rotation and reuse detection, message/group/media ACLs,
-idempotency, KeyPackage consume, QR proof-of-possession, storage-node API and
-security headers. CI runs the same commands on every push/PR
+idempotency, KeyPackage consume, MLS Welcome/relay/history-key ACLs, reactions
+and forward metadata, QR proof-of-possession, storage-node API and security
+headers. The Node tests cover the pure frontend media-metadata validators.
+CI runs the same commands on every push/PR
 (`.github/workflows/ci.yml`).
 
 ## Storage node (optional)

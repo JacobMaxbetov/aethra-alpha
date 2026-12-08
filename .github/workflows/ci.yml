@@ -29,3 +29,6 @@ jobs:
 
       - name: Tests
         run: pytest
+
+      - name: Frontend helper tests
+        run: node --test tests/js/*.test.mjs
