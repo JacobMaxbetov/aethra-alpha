@@ -17,6 +17,7 @@ described in `AGENTS.MD`; these files are the historical detail.
 - [`CHANGES-e2-5-offload-2026-12-08.md`](../CHANGES-TXTs/CHANGES-e2-5-offload-2026-12-08.md) — E2-5 Media offload deploy verification (local two-node run) — 2026-12-08
 - [`CHANGES-e2e-smoke-2026-12-08.md`](../CHANGES-TXTs/CHANGES-e2e-smoke-2026-12-08.md) — Browser E2E smoke — 2026-12-08
 - [`CHANGES-empty-chat-outbox-user.md`](../CHANGES-TXTs/CHANGES-empty-chat-outbox-user.md) — Fix: пустой экран без чата + outbox привязан к user_id
+- [`CHANGES-esm-migration-2026-12-11.md`](../CHANGES-TXTs/CHANGES-esm-migration-2026-12-11.md) — ESM migration of the web client + cycle removal + ESM CI gate — 2026-12-11
 - [`CHANGES-groups-2.md`](../CHANGES-TXTs/CHANGES-groups-2.md) — Groups 2.0 — роли, invite-link, лимит 50, kick/leave + MLS note
 - [`CHANGES-groups-admin-ux-2026-10-03.md`](../CHANGES-TXTs/CHANGES-groups-admin-ux-2026-10-03.md) — Groups admin UX polish — 2026-10-03
 - [`CHANGES-groups-mvp.md`](../CHANGES-TXTs/CHANGES-groups-mvp.md) — Groups MVP (Sprint C)

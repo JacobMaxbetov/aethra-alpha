@@ -43,3 +43,6 @@ jobs:
 
       - name: Frontend type-check
         run: npm run typecheck
+
+      - name: Frontend ESM graph/name check
+        run: npm run check:esm

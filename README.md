@@ -33,6 +33,7 @@ python3 -m venv .venv
 pip install -r requirements.txt -r requirements-test.txt
 pytest -q
 node --test tests/js/*.test.mjs
+npm run typecheck && npm run check:esm
 ruff check app tests
 ```
 

@@ -438,6 +438,18 @@ Web + PWA остаётся как **третий** клиент (браузер)
 > loopback-bind в storage example compose. Changelog —
 > `CHANGES-TXTs/CHANGES-e2-5-offload-2026-12-08.md`.
 
+> **2026-12-11 (ESM migration web-клиента):** `app.js` / `media-client.js` /
+> `media-safety.js` — настоящие ES-модули (один вход в `index.html`,
+> `package.json` `type: module`, `media-safety` экспортирует валидаторы вместо
+> `window.AethraMediaSafety`); data-act-хендлеры явно регистрируются на
+> `window`. Аудит нашёл и закрыл: (1) непроброшенные `buildMessageBodyHtml` /
+> `hasRenderableBody` (runtime `ReferenceError` при рендере сообщений),
+> (2) цикл `app.js ↔ media-client.js` — теперь односторонняя зависимость через
+> `configureMediaClient({...})` с геттерами состояния. Новый CI-гейт
+> `npm run check:esm` (TS2304-фильтр + Node-загрузка графа модулей с DOM-стабами).
+> Браузерный E2E не прогонялся (нужен server+Redis+Playwright) — прогнать до
+> деплоя. Changelog — `CHANGES-TXTs/CHANGES-esm-migration-2026-12-11.md`.
+
 ### Спринт E2.5 — stabilization gate (P0, code review 2026-12-04) — ✅ закрыт
 1. ✅ `/api/key_packages/consume` исправлен + regression tests.
 2. ✅ `tests/` (35) + CI восстановлены; ложные «passed» удалены.
@@ -467,11 +479,11 @@ Web + PWA остаётся как **третий** клиент (браузер)
 | OpenAPI | Выкл. по умолчанию (`ENABLE_DOCS=false`) — так и оставлять в проде |
 | REQUIRE_REDIS | В prod-compose `true` — rate-limit/auth fail-closed без Redis |
 | Sample secrets | `.env` шаблон: сменить `SECRET_KEY`, `POSTGRES_PASSWORD`, сгенерировать VAPID |
-| Тесты | ✅ 64 Python tests (`pytest -q`) + 10 frontend helper tests (`node --test tests/js/*.test.mjs`) + ruff/compileall/pip check в CI; in-memory SQLite, без Redis/HIBP/сети |
+| Тесты | ✅ 64 Python tests (`pytest -q`) + 10 frontend helper tests (`node --test tests/js/*.test.mjs`) + `npm run check:esm` + ruff/compileall/pip check в CI; in-memory SQLite, без Redis/HIBP/сети |
 | Media offload | Prod path: compose.storage + OPS_TOKEN + check_media_status.sh; ACL/Tailscale — на стороне деплоя |
 | Blocking I/O | ✅ hot paths/media maintenance/`webpush` вынесены из event loop; inert MLS bridge subprocess удалён |
 | Repo hygiene | ✅ runtime media/avatars в `.gitignore`/`.dockerignore`, deps pinned; ⚠️ каталог всё ещё не git-репозиторий |
-| P1/P2 review | Frontend `innerHTML` hardening — ✅ закрыт: 57 sinks → 1 документированный `_htmlToElement()` (только для уже экранированного HTML из `buildMessageBodyHtml`/`groupSenderLabelHtml`); все user-content рендеры (сообщения, список чатов, участники групп/каналов, blocked-список, сессии, pins, reactions, forward, поиск) на DOM/`textContent`. Observability M-6 — ✅ ядро: JSON-логи + `X-Request-ID` middleware + in-process метрики (`/api/ops/metrics`, OPS_TOKEN) + threshold-алерты (`alerts`/`alert_status`, env-пороги, cooldown). Type-check L-6 — 🟡 `tsc --checkJs` для `media-safety.js` + `mls-client.js` в CI. Secret rotation M-8 / CSRF M-7 — ✅ `docs/SECRET_ROTATION.md`. Split app.js — 🟡 первый модуль: `media-client.js` |
+| P1/P2 review | Frontend `innerHTML` hardening — ✅ закрыт: 57 sinks → 1 документированный `_htmlToElement()` (только для уже экранированного HTML из `buildMessageBodyHtml`/`groupSenderLabelHtml`); все user-content рендеры (сообщения, список чатов, участники групп/каналов, blocked-список, сессии, pins, reactions, forward, поиск) на DOM/`textContent`. Observability M-6 — ✅ ядро: JSON-логи + `X-Request-ID` middleware + in-process метрики (`/api/ops/metrics`, OPS_TOKEN) + threshold-алерты (`alerts`/`alert_status`, env-пороги, cooldown). Type-check L-6 — 🟡 `tsc --checkJs` для `media-safety.js` + `mls-client.js` в CI + `npm run check:esm` (TS2304-фильтр по `app.js`/`media-client.js` и Node-загрузка графа модулей). Secret rotation M-8 / CSRF M-7 — ✅ `docs/SECRET_ROTATION.md`. Split app.js — ✅ ESM: `app.js` + `media-client.js` + `media-safety.js` модули, цикл `app.js ↔ media-client` убран (`configureMediaClient`) |
 | Tailwind rebuild | После смены классов UI: `npx tailwindcss -c … -o app/static/aethra-tailwind.css --minify` |
 
 ---

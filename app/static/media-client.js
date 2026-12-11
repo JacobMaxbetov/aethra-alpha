@@ -1,8 +1,10 @@
 /* Aethra web client — media attachments (E2EE + blur preview).
  *
- * Extracted from app.js (P1 stabilization, L-6/app.js split). Loaded as a
- * classic script BEFORE app.js: both share the global lexical scope, so
- * functions here are visible to app.js and vice versa at call time.
+ * ES module imported by app.js (P1 stabilization → ESM migration).
+ * This module never imports app.js: app.js injects the shared helpers and
+ * state getters via configureMediaClient(), so the dependency graph stays
+ * one-way (app.js → media-client.js → media-safety.js) and there is no
+ * circular-import/TDZ hazard.
  *
  * Plaintext format for an MLS message with an attachment (JSON):
  *   { t: "image"|"video"|"file"|"text", text?: string,
@@ -13,6 +15,31 @@
  * Media metadata is attacker-controlled (it is decrypted from a peer
  * message): validate it through media-safety.js before it reaches the DOM.
  */
+
+// Host bindings provided by app.js (see configureMediaClient). Defaults keep
+// the module safe if a function is called before configuration.
+const host = {
+    getToken: () => null,
+    refreshAccessToken: async () => null,
+    escHtml: (value) => String(value ?? ''),
+    formatVoiceDuration: () => '0:00',
+    setLucideIcon: () => {},
+    displayNameForUserId: () => '',
+    getCurrentUserId: () => null,
+    getSelectedChatId: () => null,
+};
+
+export function configureMediaClient(bindings) {
+    Object.assign(host, bindings || {});
+}
+
+import {
+    UPLOAD_MAX_ATTEMPTS,
+    isRetryableUploadStatus,
+    mediaAspectRatio,
+    sanitizeThumbDataUrl,
+    uploadRetryDelayMs,
+} from './media-safety.js';
 
     // ==================== MEDIA ATTACHMENTS (E2EE + blur preview) ====================
     //
@@ -25,11 +52,6 @@
     const MEDIA_MAX_BYTES = 20 * 1024 * 1024; // клиентский лимит до шифрования
     const MEDIA_MAX_CIPHERTEXT_BYTES = 25 * 1024 * 1024 + 64 * 1024; // серверный лимит + GCM tag
     const MEDIA_HYDRATE_MAX_ATTEMPTS = 3;
-    // Валидация метаданных из расшифрованного (но недоверенного) payload.
-    // media-safety.js грузится до app.js; если его нет — fail closed.
-    const _mediaSafety = (typeof window !== 'undefined' && window.AethraMediaSafety) || {};
-    const sanitizeThumbDataUrl = _mediaSafety.sanitizeThumbDataUrl || (() => null);
-    const mediaAspectRatio = _mediaSafety.mediaAspectRatio || (() => '');
     let pendingAttachments = []; // { file, kind, thumbDataUrl, objectUrl, w, h }
 
     function parseMessageContent(plaintext) {
@@ -210,7 +232,7 @@
             form.append('file', new Blob([ciphertextBytes], { type: 'application/octet-stream' }), 'blob.bin');
             const xhr = new XMLHttpRequest();
             xhr.open('POST', '/api/media/upload');
-            xhr.setRequestHeader('Authorization', `Bearer ${getToken()}`);
+            xhr.setRequestHeader('Authorization', `Bearer ${host.getToken()}`);
             xhr.upload.onprogress = (ev) => {
                 if (!ev.lengthComputable) return;
                 const r = ev.loaded / ev.total;
@@ -244,10 +266,9 @@
      * media-safety.js (покрыта Node-тестами).
      */
     async function uploadEncryptedMedia(chatId, ciphertextBytes, { onProgress } = {}) {
-        const policy = window.AethraMediaSafety || {};
-        const maxAttempts = policy.UPLOAD_MAX_ATTEMPTS || 3;
-        const isRetryable = policy.isRetryableUploadStatus || (() => false);
-        const delayFor = policy.uploadRetryDelayMs || ((a) => 500 * a);
+        const maxAttempts = UPLOAD_MAX_ATTEMPTS;
+        const isRetryable = isRetryableUploadStatus;
+        const delayFor = uploadRetryDelayMs;
         let lastErr = null;
         for (let attempt = 1; attempt <= maxAttempts; attempt++) {
             try {
@@ -255,7 +276,7 @@
             } catch (e) {
                 lastErr = e;
                 if (e && e.status === 401 && attempt < maxAttempts) {
-                    const nt = await refreshAccessToken();
+                    const nt = await host.refreshAccessToken();
                     if (nt) continue;
                     throw e;
                 }
@@ -284,6 +305,8 @@
         s.clear();
     }
     window.revokeAllMediaUrls = revokeAllMediaUrls;
+    // data-act target in index.html (attach picker change handler).
+    window.onAttachFilesSelected = onAttachFilesSelected;
 
     // Decrypted-media cache (bounded LRU): full re-renders rebuild frames and
     // revoke blob URLs, but must not re-download/re-decrypt the same file.
@@ -333,10 +356,10 @@
     async function fetchAndDecryptMedia(mediaMeta, { authRetried = false } = {}) {
         const res = await fetch(`/api/media/${encodeURIComponent(mediaMeta.id)}`, {
             credentials: 'include',
-            headers: { Authorization: `Bearer ${getToken()}` },
+            headers: { Authorization: `Bearer ${host.getToken()}` },
         });
         if (res.status === 401 && !authRetried) {
-            const nt = await refreshAccessToken();
+            const nt = await host.refreshAccessToken();
             if (nt) {
                 // One retry only: a server that keeps answering 401 must not
                 // turn this into unbounded recursion.
@@ -359,7 +382,7 @@
         const files = Array.from(ev.target.files || []);
         ev.target.value = '';
         if (!files.length) return;
-        if (!selectedChatId) {
+        if (!host.getSelectedChatId()) {
             alert('Сначала откройте чат');
             return;
         }
@@ -448,13 +471,13 @@
         if (!content || !content.reply_to) return '';
         const r = content.reply_to;
         let who = 'Сообщение';
-        if (Number(r.from) === Number(currentUserId)) who = 'Вы';
+        if (Number(r.from) === Number(host.getCurrentUserId())) who = 'Вы';
         else if (r.from != null) {
-          try { who = displayNameForUserId(r.from); } catch (_) { who = `id ${r.from}`; }
+          try { who = host.displayNameForUserId(r.from); } catch (_) { who = `id ${r.from}`; }
         }
-        const prev = escHtml((r.preview || '').toString().slice(0, 80));
+        const prev = host.escHtml((r.preview || '').toString().slice(0, 80));
         return `<div class="reply-quote">
-            <div class="reply-quote-author">${escHtml(who)}</div>
+            <div class="reply-quote-author">${host.escHtml(who)}</div>
             <div class="reply-quote-text">${prev || '…'}</div>
         </div>`;
     }
@@ -474,10 +497,10 @@
                        : content.t === 'video' || (m.mime || '').startsWith('video/') ? 'video'
                        : 'file';
             if (kind === 'voice') {
-                const dur = m.duration != null ? formatVoiceDuration(m.duration) : '0:00';
+                const dur = m.duration != null ? host.formatVoiceDuration(m.duration) : '0:00';
                 const bars = Array.from({ length: 16 }, () => '<span></span>').join('');
                 parts.push(`
-                  <div class="voice-msg" data-media-id="${escHtml(m.id)}" data-msg-id="${msgId || ''}">
+                  <div class="voice-msg" data-media-id="${host.escHtml(m.id)}" data-msg-id="${msgId || ''}">
                     <button type="button" class="voice-play-btn" data-voice-play title="Play">
                       <i data-lucide="play" class="w-4 h-4"></i>
                     </button>
@@ -492,13 +515,13 @@
                 const aspect = mediaAspectRatio(m);
                 const thumbUrl = sanitizeThumbDataUrl(m.thumb);
                 const thumb = thumbUrl
-                    ? `<img class="media-thumb" src="${escHtml(thumbUrl)}" alt="">`
+                    ? `<img class="media-thumb" src="${host.escHtml(thumbUrl)}" alt="">`
                     : '';
                 const mediaTag = kind === 'image'
                     ? `<img class="media-full opacity-0 transition-opacity duration-300" data-media-full alt="">`
                     : `<video class="media-full opacity-0 transition-opacity duration-300" data-media-full controls playsinline></video>`;
                 parts.push(`
-                  <div class="media-frame" data-aspect="${aspect}" data-media-id="${escHtml(m.id)}" data-msg-id="${msgId || ''}">
+                  <div class="media-frame" data-aspect="${aspect}" data-media-id="${host.escHtml(m.id)}" data-msg-id="${msgId || ''}">
                     ${thumb}
                     ${mediaTag}
                     <div class="media-spinner" data-media-spinner>
@@ -507,10 +530,10 @@
                   </div>`);
             } else {
                 parts.push(`
-                  <div class="media-file-card" data-media-id="${escHtml(m.id)}" data-msg-id="${msgId || ''}">
+                  <div class="media-file-card" data-media-id="${host.escHtml(m.id)}" data-msg-id="${msgId || ''}">
                     <i data-lucide="file" class="w-8 h-8 shrink-0"></i>
                     <div class="min-w-0 flex-1">
-                      <p class="text-sm font-medium truncate">${escHtml(m.name || 'Файл')}</p>
+                      <p class="text-sm font-medium truncate">${host.escHtml(m.name || 'Файл')}</p>
                       <p class="text-xs opacity-70">${formatBytes(m.size || 0)}</p>
                     </div>
                     <button type="button" class="text-xs underline opacity-90" data-media-download>Скачать</button>
@@ -520,9 +543,9 @@
         if (content.text) {
             // Caption under media (Telegram-like) vs plain text message
             if (content.media && content.media.id) {
-                parts.push(`<div class="media-caption">${escHtml(content.text)}</div>`);
+                parts.push(`<div class="media-caption">${host.escHtml(content.text)}</div>`);
             } else {
-                parts.push(`<div class="message-text">${escHtml(content.text)}</div>`);
+                parts.push(`<div class="message-text">${host.escHtml(content.text)}</div>`);
             }
         }
         return parts.join('');
@@ -660,7 +683,7 @@
                     if (full.tagName === 'AUDIO' && Number.isFinite(full.duration)) {
                         const durEl = frame.querySelector('[data-voice-dur]');
                         if (durEl && !mediaMeta.duration) {
-                            durEl.textContent = formatVoiceDuration(full.duration);
+                            durEl.textContent = host.formatVoiceDuration(full.duration);
                         }
                     }
                 };
@@ -676,15 +699,15 @@
                             if (a !== full) { try { a.pause(); } catch (_) {} }
                         });
                         full.play();
-                        setLucideIcon(playBtn, 'pause', 'w-4 h-4');
+                        host.setLucideIcon(playBtn, 'pause', 'w-4 h-4');
                     } else {
                         full.pause();
-                        setLucideIcon(playBtn, 'play', 'w-4 h-4');
+                        host.setLucideIcon(playBtn, 'play', 'w-4 h-4');
                     }
                     if (window.lucide) lucide.createIcons();
                 };
                 full.onended = () => {
-                    setLucideIcon(playBtn, 'play', 'w-4 h-4');
+                    host.setLucideIcon(playBtn, 'play', 'w-4 h-4');
                 };
                 // spinner can go away once src set
                 if (spinner) spinner.remove();
@@ -696,3 +719,21 @@
         }
     }
 
+
+// Public API used by app.js (explicit ESM exports replace the old shared
+// classic-script scope).
+export {
+    buildMessageBodyHtml,
+    clearMediaPlainCache,
+    clearPendingAttachments,
+    encryptMediaBytes,
+    fetchAndDecryptMedia,
+    hasRenderableBody,
+    hydrateMediaIn,
+    maybeCompressImageFile,
+    parseMessageContent,
+    pendingAttachments,
+    revokeAllMediaUrls,
+    setUploadProgress,
+    uploadEncryptedMedia,
+};

@@ -1,21 +1,10 @@
 // Regression tests for app/static/media-safety.js (Node built-in test runner).
 // Run: node --test tests/js/*.test.mjs
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import vm from 'node:vm';
 import test from 'node:test';
 
-const SOURCE = fileURLToPath(new URL('../../app/static/media-safety.js', import.meta.url));
+import * as api from '../../app/static/media-safety.js';
 
-function loadApi() {
-    const sandbox = {};
-    vm.runInNewContext(readFileSync(SOURCE, 'utf8'), sandbox, { filename: SOURCE });
-    assert.ok(sandbox.AethraMediaSafety, 'media-safety.js must expose AethraMediaSafety');
-    return sandbox.AethraMediaSafety;
-}
-
-const api = loadApi();
 const { sanitizeThumbDataUrl, safeMediaDimension, mediaAspectRatio } = api;
 
 test('accepts bitmap data:image URLs', () => {

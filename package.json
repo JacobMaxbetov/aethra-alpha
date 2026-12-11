@@ -1,9 +1,11 @@
 {
   "name": "aethra-frontend-tools",
   "private": true,
+  "type": "module",
   "description": "Frontend static checks for the web client (no runtime dependencies)",
   "scripts": {
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "check:esm": "node scripts/check-esm-names.mjs && node scripts/check-esm-graph.mjs"
   },
   "devDependencies": {
     "typescript": "5.6.3"

@@ -111,6 +111,37 @@
 })();
 
 /* Aethra client — extracted from index.html for CSP without unsafe-inline */
+
+import {
+    buildMessageBodyHtml,
+    clearMediaPlainCache,
+    clearPendingAttachments,
+    configureMediaClient,
+    encryptMediaBytes,
+    fetchAndDecryptMedia,
+    hasRenderableBody,
+    hydrateMediaIn,
+    maybeCompressImageFile,
+    parseMessageContent,
+    pendingAttachments,
+    revokeAllMediaUrls,
+    setUploadProgress,
+    uploadEncryptedMedia,
+} from './media-client.js';
+
+// Inject the shared helpers/state into media-client. Arrow getters keep the
+// mutable app state live without media-client importing this module (no cycle).
+configureMediaClient({
+    getToken,
+    refreshAccessToken,
+    escHtml,
+    formatVoiceDuration,
+    setLucideIcon,
+    displayNameForUserId,
+    getCurrentUserId: () => currentUserId,
+    getSelectedChatId: () => selectedChatId,
+});
+
     let token = null;
     let currentUserId = null;
     // ==================== API BASE URL ====================
@@ -8375,3 +8406,80 @@ function showUserProfile(user) {
       }
     }
 
+
+/* ESM migration: the CSP-safe delegation (top of this file) resolves
+ * data-act names on window. Classic scripts used to expose every top-level
+ * function as a global; modules do not, so register the delegation targets
+ * explicitly. Keep this list in sync with data-act="..." in index.html. */
+Object.assign(window, {
+    _updateNcCreateBtn,
+    authSubmit,
+    backToSidebar,
+    cancelEdit,
+    cancelReply,
+    cancelVoiceRecord,
+    closeForwardModal,
+    closeQrLoginModal,
+    closeQrScanModal,
+    closeSettings,
+    confirmQrScan,
+    copyChannelInviteLink,
+    copyGroupInviteLink,
+    copyMessage,
+    createChannelInviteLink,
+    createGroupInviteLink,
+    createNewChat,
+    deleteMessage,
+    denyQrScan,
+    editMessage,
+    forwardMessage,
+    hideChannelInfoModal,
+    hideGroupInfoModal,
+    hideNewChatModal,
+    hideProfileModal,
+    inviteToCurrentGroup,
+    leaveCurrentChannel,
+    leaveCurrentGroup,
+    logout,
+    onChatListSearch,
+    onDisappearSelect,
+    onNewChatUsernameInput,
+    onProfileAvatarClick,
+    onSettingsUsernameInput,
+    openCurrentChatPeerProfile,
+    openQrLoginModal,
+    openSettings,
+    reactEmoji,
+    renameCurrentChannel,
+    renameCurrentGroup,
+    replyToMessage,
+    rotateChannelKey,
+    saveChannelDescription,
+    saveProfileChanges,
+    sendMessage,
+    setAuthTab,
+    setNewChatMode,
+    setSettingsPanel,
+    settingsClearCache,
+    settingsCloseDeleteAccount,
+    settingsConfirmDeleteAccount,
+    settingsLogoutEverywhere,
+    settingsOpenDeleteAccount,
+    settingsPickWallpaper,
+    settingsPickWallpaperColor,
+    settingsResetRecovery,
+    settingsResetWallpaper,
+    settingsSaveLastSeenPrivacy,
+    settingsSaveMessagePrivacy,
+    settingsSaveUsername,
+    settingsToggleClick,
+    showMessageInfo,
+    showMyProfile,
+    showNewChatModal,
+    startQrLogin,
+    stopVoiceRecord,
+    toggleChatSearch,
+    togglePinMessage,
+    toggleVoiceRecord,
+    uploadAvatar,
+});
