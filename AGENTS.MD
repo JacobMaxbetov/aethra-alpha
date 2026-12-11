@@ -447,8 +447,10 @@ Web + PWA остаётся как **третий** клиент (браузер)
 > (2) цикл `app.js ↔ media-client.js` — теперь односторонняя зависимость через
 > `configureMediaClient({...})` с геттерами состояния. Новый CI-гейт
 > `npm run check:esm` (TS2304-фильтр + Node-загрузка графа модулей с DOM-стабами).
-> Браузерный E2E не прогонялся (нужен server+Redis+Playwright) — прогнать до
-> деплоя. Changelog — `CHANGES-TXTs/CHANGES-esm-migration-2026-12-11.md`.
+> Браузерный E2E прогнан (local server + Postgres + Redis, Chromium): **28/28**
+> после фикса динамических `data-act` (кнопки, собранные в JS, не были
+> зарегистрированы на `window`). Changelog —
+> `CHANGES-TXTs/CHANGES-esm-migration-2026-12-11.md`.
 
 ### Спринт E2.5 — stabilization gate (P0, code review 2026-12-04) — ✅ закрыт
 1. ✅ `/api/key_packages/consume` исправлен + regression tests.

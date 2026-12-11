@@ -305,8 +305,9 @@ import {
         s.clear();
     }
     window.revokeAllMediaUrls = revokeAllMediaUrls;
-    // data-act target in index.html (attach picker change handler).
+    // data-act targets in index.html / dynamically built media chips.
     window.onAttachFilesSelected = onAttachFilesSelected;
+    window.removePendingAttachment = removePendingAttachment;
 
     // Decrypted-media cache (bounded LRU): full re-renders rebuild frames and
     // revoke blob URLs, but must not re-download/re-decrypt the same file.

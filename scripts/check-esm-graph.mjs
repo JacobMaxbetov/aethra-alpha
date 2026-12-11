@@ -20,12 +20,49 @@ import { fileURLToPath } from 'node:url';
 const appUrl = new URL('../app/static/app.js', import.meta.url).href;
 const mediaClientUrl = new URL('../app/static/media-client.js', import.meta.url).href;
 const mediaSafetyUrl = new URL('../app/static/media-safety.js', import.meta.url).href;
+const staticDir = fileURLToPath(new URL('../app/static/', import.meta.url));
 
 const mediaClientSource = readFileSync(fileURLToPath(new URL('../app/static/media-client.js', import.meta.url)), 'utf8');
 if (/from\s+['"]\.\/app\.js['"]/.test(mediaClientSource)) {
     console.error('ESM graph check FAILED: media-client.js must not import app.js (circular dependency)');
     process.exit(1);
 }
+
+// data-act delegation resolves targets on window. Dynamically built buttons
+// (dataset.act = '...', mkBtn('...')) are invisible to a markup-only check, so
+// collect every act name from source and verify each one is reachable.
+function checkDataActWiring() {
+    const appSource = readFileSync(staticDir + 'app.js', 'utf8');
+    const htmlSource = readFileSync(staticDir + 'index.html', 'utf8');
+    const sources = [appSource, htmlSource, mediaClientSource];
+
+    const acts = new Set();
+    for (const src of sources) {
+        for (const m of src.matchAll(/data-act="([A-Za-z0-9_]+)"/g)) acts.add(m[1]);
+        for (const m of src.matchAll(/dataset\.act\s*=\s*['"]([A-Za-z0-9_]+)['"]/g)) acts.add(m[1]);
+        for (const m of src.matchAll(/setAttribute\(\s*['"]data-act['"]\s*,\s*['"]([A-Za-z0-9_]+)['"]/g)) acts.add(m[1]);
+        for (const m of src.matchAll(/mkBtn\(\s*['"]([A-Za-z0-9_]+)['"]/g)) acts.add(m[1]);
+    }
+
+    const wired = new Set();
+    const assignBlock = appSource.match(/Object\.assign\(window,\s*\{([\s\S]*?)\}\);/);
+    if (assignBlock) {
+        for (const part of assignBlock[1].split(',')) {
+            const name = part.trim();
+            if (/^[A-Za-z0-9_]+$/.test(name)) wired.add(name);
+        }
+    }
+    // Special-cased acts in the delegation switch (act === '...').
+    for (const m of appSource.matchAll(/act === '([A-Za-z0-9_]+)'/g)) wired.add(m[1]);
+    // Targets exposed directly on window by media-client.js.
+    for (const m of mediaClientSource.matchAll(/window\.([A-Za-z0-9_]+)\s*=/g)) wired.add(m[1]);
+
+    const missing = [...acts].filter((act) => !wired.has(act)).sort();
+    if (missing.length) {
+        throw new Error(`data-act targets not reachable from window: ${missing.join(', ')}`);
+    }
+}
+
 
 function makeProxy() {
     const fn = function () { return makeProxy(); };
@@ -87,6 +124,7 @@ try {
     for (const name of ['sanitizeThumbDataUrl', 'safeMediaDimension', 'mediaAspectRatio', 'isRetryableUploadStatus', 'uploadRetryDelayMs']) {
         if (typeof mediaSafety[name] !== 'function') throw new Error(`media-safety.js missing export: ${name}`);
     }
+    checkDataActWiring();
 } catch (err) {
     failed = true;
     console.error = originalError;
