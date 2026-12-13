@@ -1,0 +1,85 @@
+name: E2E smoke (manual)
+
+# The browser smoke needs Postgres, Redis, a running server and Chromium, so it
+# is not part of the push/PR CI. Run it manually before deploy:
+# GitHub → Actions → "E2E smoke (manual)" → Run workflow.
+
+on:
+  workflow_dispatch:
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: aethra
+          POSTGRES_USER: aethra
+          POSTGRES_PASSWORD: aethra
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U aethra -d aethra"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-test.txt
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Playwright
+        working-directory: tests/e2e
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      - name: Start server
+        env:
+          DATABASE_URL: postgresql+asyncpg://aethra:aethra@127.0.0.1:5432/aethra
+          REDIS_URL: redis://127.0.0.1:6379/0
+          COOKIE_SECURE: "false"
+          ALLOWED_ORIGINS: http://127.0.0.1:8011
+          REQUIRE_REDIS: "true"
+        run: |
+          export SECRET_KEY="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+          nohup uvicorn app.main:app --host 127.0.0.1 --port 8011 > /tmp/aethra-e2e-server.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -sf -o /dev/null http://127.0.0.1:8011/; then echo "server up"; exit 0; fi
+            sleep 1
+          done
+          echo "server did not start"; tail -100 /tmp/aethra-e2e-server.log; exit 1
+
+      - name: Run smoke
+        working-directory: tests/e2e
+        env:
+          AETHRA_E2E_BASE: http://127.0.0.1:8011
+        run: node smoke.js
+
+      - name: Server log on failure
+        if: failure()
+        run: tail -200 /tmp/aethra-e2e-server.log
