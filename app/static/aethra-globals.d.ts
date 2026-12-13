@@ -26,3 +26,10 @@ interface Window {
 interface Function {
     [key: string]: any;
 }
+
+// HTTP errors carry ad-hoc `.status` (and sometimes `.detail`) — attached via
+// Object.assign in media-client/upload and read in catch blocks. Declared here
+// so catch-variable property access type-checks without per-site casts.
+interface Error {
+    [key: string]: any;
+}

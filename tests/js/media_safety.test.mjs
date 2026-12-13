@@ -6,7 +6,6 @@ import test from 'node:test';
 import * as api from '../../app/static/media-safety.js';
 
 const { sanitizeThumbDataUrl, safeMediaDimension, mediaAspectRatio } = api;
-
 test('accepts bitmap data:image URLs', () => {
     assert.equal(
         sanitizeThumbDataUrl('data:image/jpeg;base64,/9j/4AAQSkZJRg=='),
@@ -112,4 +111,35 @@ test('upload backoff is exponential and capped', () => {
     assert.equal(uploadRetryDelayMs(10), 4000);
     assert.equal(uploadRetryDelayMs(2, 100, 250), 200);
     assert.equal(uploadRetryDelayMs(5, 100, 250), 250);
+});
+
+test('download retry policy: only transient statuses', () => {
+    const { isRetryableDownloadStatus } = api;
+    for (const s of [0, 408, 425, 429, 500, 502, 503, 599]) {
+        assert.equal(isRetryableDownloadStatus(s), true, String(s));
+    }
+    for (const s of [200, 400, 401, 403, 404, 409, 413, 422, null, undefined, 'abc']) {
+        assert.equal(isRetryableDownloadStatus(s), false, String(s));
+    }
+});
+
+test('download backoff is exponential and capped', () => {
+    const { downloadRetryDelayMs } = api;
+    assert.equal(downloadRetryDelayMs(1), 500);
+    assert.equal(downloadRetryDelayMs(2), 1000);
+    assert.equal(downloadRetryDelayMs(3), 2000);
+    assert.equal(downloadRetryDelayMs(10), 4000);
+    assert.equal(downloadRetryDelayMs(2, 100, 250), 200);
+    assert.equal(downloadRetryDelayMs(5, 100, 250), 250);
+});
+
+test('download retry shares policy with upload', () => {
+    const { isRetryableUploadStatus, isRetryableDownloadStatus } = api;
+    for (const s of [-1, 0, 100, 200, 401, 404, 408, 429, 500, 503, 999, null, undefined]) {
+        assert.equal(
+            isRetryableUploadStatus(s),
+            isRetryableDownloadStatus(s),
+            String(s)
+        );
+    }
 });
