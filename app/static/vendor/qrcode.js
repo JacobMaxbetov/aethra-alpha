@@ -1,3 +1,4 @@
+// @ts-nocheck -- vendored third-party bundle, checked upstream
 var __getOwnPropNames = Object.getOwnPropertyNames;
 var __commonJS = (cb, mod) => function __require() {
   try {

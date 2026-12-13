@@ -22,9 +22,9 @@ const host = {
     getToken: () => null,
     refreshAccessToken: async () => null,
     escHtml: (value) => String(value ?? ''),
-    formatVoiceDuration: () => '0:00',
-    setLucideIcon: () => {},
-    displayNameForUserId: () => '',
+    formatVoiceDuration: (_seconds) => '0:00',
+    setLucideIcon: (_el, _name, _extraClass) => {},
+    displayNameForUserId: (_userId) => '',
     getCurrentUserId: () => null,
     getSelectedChatId: () => null,
 };
@@ -223,7 +223,11 @@ import {
         if (bar && ratio != null) bar.style.width = Math.round(Math.max(0, Math.min(1, ratio)) * 100) + '%';
     }
 
-    /** Одна попытка XHR-загрузки. Reject с err.status (0 = сеть/нет ответа). */
+    /** Одна попытка XHR-загрузки. Reject с err.status (0 = сеть/нет ответа).
+     * @param {number} chatId
+     * @param {Uint8Array} ciphertextBytes
+     * @param {{ onProgress?: (ratio: number) => void }} [options]
+     */
     function _uploadEncryptedMediaOnce(chatId, ciphertextBytes, { onProgress } = {}) {
         // XHR — чтобы был upload progress (fetch upload progress почти нигде нет)
         return new Promise((resolve, reject) => {
@@ -246,14 +250,12 @@ import {
                 } else {
                     let detail = `Ошибка загрузки файла (${xhr.status})`;
                     try { detail = JSON.parse(xhr.responseText).detail || detail; } catch (_) {}
-                    const err = new Error(detail);
-                    err.status = xhr.status;
+                    const err = Object.assign(new Error(detail), { status: xhr.status });
                     reject(err);
                 }
             };
             xhr.onerror = () => {
-                const err = new Error('Сеть: не удалось загрузить файл');
-                err.status = 0;
+                const err = Object.assign(new Error('Сеть: не удалось загрузить файл'), { status: 0 });
                 reject(err);
             };
             xhr.send(form);
@@ -264,6 +266,9 @@ import {
      * Загрузка ciphertext с bounded retry: только transient-статусы
      * (сеть/5xx/429/408), 401 → один refresh токена. Политика — в
      * media-safety.js (покрыта Node-тестами).
+     * @param {number} chatId
+     * @param {Uint8Array} ciphertextBytes
+     * @param {{ onProgress?: (ratio: number) => void }} [options]
      */
     async function uploadEncryptedMedia(chatId, ciphertextBytes, { onProgress } = {}) {
         const maxAttempts = UPLOAD_MAX_ATTEMPTS;

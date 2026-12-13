@@ -15,6 +15,9 @@
     }
   },
   "include": [
+    "app/static/aethra-globals.d.ts",
+    "app/static/app.js",
+    "app/static/media-client.js",
     "app/static/media-safety.js",
     "app/static/mls-client.js"
   ]

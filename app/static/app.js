@@ -142,6 +142,11 @@ configureMediaClient({
     getSelectedChatId: () => selectedChatId,
 });
 
+// selectChat carries ad-hoc state on the function object; the alias keeps the
+// accesses type-checkable without annotating every call site.
+/** @type {any} */
+const selectChatAny = selectChat;
+
     let token = null;
     let currentUserId = null;
     // ==================== API BASE URL ====================
@@ -855,7 +860,7 @@ configureMediaClient({
     _loadBip39().catch((e) => console.warn('bip39 preload:', e));
 
     /** Ключ обёртки (AES-GCM) из recovery-фразы + соли, см. §7 дизайн-документа. */
-    async function deriveWrapKey(seed, salt, kdfParams = { algo: 'PBKDF2-SHA256', iterations: 600000 }) {
+    async function deriveWrapKey(seed, salt, kdfParams = { iterations: 600000 }) {
         const baseKey = await crypto.subtle.importKey('raw', seed, 'PBKDF2', false, ['deriveKey']);
         return crypto.subtle.deriveKey(
             { name: 'PBKDF2', salt, iterations: kdfParams.iterations, hash: 'SHA-256' },
@@ -1657,7 +1662,7 @@ configureMediaClient({
 
     /** fetch с Bearer; при 401 один раз пробует refresh (cookie) и повторяет запрос. */
     async function apiFetch(url, options = {}) {
-      const opts = { ...options, credentials: options.credentials || 'include' };
+      const opts = /** @type {any} */ ({ ...options, credentials: options.credentials || 'include' });
       opts.headers = { ...(options.headers || {}) };
       const tkn = getToken();
       if (tkn) opts.headers['Authorization'] = `Bearer ${tkn}`;
@@ -1696,8 +1701,8 @@ configureMediaClient({
           const q = pts[(r + dr) * cols + (c + dc)];
           if (!q) return;
           const el = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-          el.setAttribute('x1', p.x); el.setAttribute('y1', p.y);
-          el.setAttribute('x2', q.x); el.setAttribute('y2', q.y);
+          el.setAttribute('x1', String(p.x)); el.setAttribute('y1', String(p.y));
+          el.setAttribute('x2', String(q.x)); el.setAttribute('y2', String(q.y));
           el.setAttribute('class', 'lattice-line');
           el.style.animationDelay = (Math.random() * 8) + 's';
           linesG.appendChild(el);
@@ -1705,8 +1710,8 @@ configureMediaClient({
       });
       pts.forEach((p, i) => {
         const el = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-        el.setAttribute('cx', p.x); el.setAttribute('cy', p.y);
-        el.setAttribute('r', 2 + (i % 3));
+        el.setAttribute('cx', String(p.x)); el.setAttribute('cy', String(p.y));
+        el.setAttribute('r', String(2 + (i % 3)));
         el.setAttribute('class', 'lattice-node');
         el.style.animationDelay = (Math.random() * 3) + 's';
         nodesG.appendChild(el);
@@ -1783,7 +1788,7 @@ configureMediaClient({
      */
     async function completeLogin(accessToken) {
       saveToken(accessToken);
-      currentUserId = parseInt(atob(accessToken.split('.')[1]).match(/"sub":"(\d+)"/)?.[1] || 0);
+      currentUserId = parseInt(atob(accessToken.split('.')[1]).match(/"sub":"(\d+)"/)?.[1] || '0');
 
       document.getElementById('loginModal').classList.add('hidden');
       // Сразу блокируем UI: recovery-фразу нужно показать ДО любых чатов.
@@ -2104,8 +2109,8 @@ configureMediaClient({
                   })();
               } else if (data.signal === "welcome_ready" && data.mls_group_id) {
                   console.log("📬 Получено новое приглашение, пробуем вступить в группу снова...");
-                  if (selectChat._waitingWelcome && data.chat_id != null) {
-                      delete selectChat._waitingWelcome[String(data.chat_id)];
+                  if (selectChatAny._waitingWelcome && data.chat_id != null) {
+                      delete selectChatAny._waitingWelcome[String(data.chat_id)];
                   }
                   if (selectedChatId === data.chat_id) {
                       // Пауза: Welcome/envelope могли ещё не закоммититься
@@ -2816,12 +2821,12 @@ configureMediaClient({
     async function selectChat(chatId) {
       ensureWebSocket();
       chatId = Number(chatId);
-      if (selectChat._inflight === chatId) {
+      if (selectChatAny._inflight === chatId) {
           console.log('selectChat: уже выполняется для', chatId);
           return;
       }
-      selectChat._inflight = chatId;
-      const _clearInflight = () => { if (selectChat._inflight === chatId) selectChat._inflight = null; };
+      selectChatAny._inflight = chatId;
+      const _clearInflight = () => { if (selectChatAny._inflight === chatId) selectChatAny._inflight = null; };
       try {
 
       // Не leave_chat: иначе WS не доставляет сообщения по другим диалогам.
@@ -2902,9 +2907,9 @@ configureMediaClient({
                             }
 
                             const waitKey = String(chatId);
-                            if (!selectChat._waitingWelcome) selectChat._waitingWelcome = {};
-                            if (!selectChat._waitingWelcome[waitKey]) {
-                                selectChat._waitingWelcome[waitKey] = true;
+                            if (!selectChatAny._waitingWelcome) selectChatAny._waitingWelcome = {};
+                            if (!selectChatAny._waitingWelcome[waitKey]) {
+                                selectChatAny._waitingWelcome[waitKey] = true;
                                 try { await publishKeyPackage(); } catch (_) {}
                                 if (socket && socket.readyState === WebSocket.OPEN && chat.creator_id) {
                                     socket.send(JSON.stringify({
@@ -2929,9 +2934,9 @@ configureMediaClient({
                                 showMlsWaitingBanner(true, 'Ожидание первого обмена ключами с собеседником…');
                             }
                                                 } else if (joinResult === 'joined') {
-                            if (selectChat._attempts) delete selectChat._attempts[chatId];
-                            if (selectChat._waitingWelcome) delete selectChat._waitingWelcome[String(chatId)];
-                            if (selectChat._staleAttempts) delete selectChat._staleAttempts[chatId];
+                            if (selectChatAny._attempts) delete selectChatAny._attempts[chatId];
+                            if (selectChatAny._waitingWelcome) delete selectChatAny._waitingWelcome[String(chatId)];
+                            if (selectChatAny._staleAttempts) delete selectChatAny._staleAttempts[chatId];
                             showMlsWaitingBanner(false);
                             await getHistoryKey(selectedMlsGroupId, { retries: 8, retryDelayMs: 400 });
                         }
@@ -6032,7 +6037,10 @@ async function openCurrentChatPeerProfile() {
       if (_wsHeartbeatTimer) { clearInterval(_wsHeartbeatTimer); _wsHeartbeatTimer = null; }
     }
 
-    function setChatStatusUI({ online, last_seen_at, hidden }) {
+    /**
+     * @param {{ online?: any, last_seen_at?: any, hidden?: any }} [status]
+     */
+    function setChatStatusUI({ online, last_seen_at, hidden } = {}) {
       const el = document.getElementById('chatStatus');
       const text = document.getElementById('chatStatusText');
       const dot = document.getElementById('chatStatusDot');
@@ -6335,7 +6343,7 @@ function showUserProfile(user) {
         chatHeader.style.cursor = 'pointer';
         chatHeader.addEventListener('click', (e) => {
           // Чтобы не срабатывало при клике на кнопку "назад" (на мобильных)
-          if (!e.target.closest('button')) {
+          if (!/** @type {Element} */ (e.target).closest('button')) {
             openCurrentChatPeerProfile();
           }
         });
@@ -6395,7 +6403,7 @@ function showUserProfile(user) {
         });
     }
 
-    function showTypingIndicator() {
+    function showTypingIndicator(_fromUser) {
         const typingHeader = document.getElementById('typingHeader');
         const statusNormal = document.getElementById('chatStatus');
     

@@ -1,3 +1,4 @@
+// @ts-nocheck -- vendored third-party bundle, checked upstream
 // node_modules/@scure/bip39/wordlists/english.js
 var wordlist = /* @__PURE__ */ Object.freeze(`abandon
 ability
