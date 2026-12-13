@@ -67,6 +67,34 @@ export const UPLOAD_MAX_ATTEMPTS = 3;
  * too-early, rate limit and 5xx. 4xx (auth, size, validation) is final.
  */
 export function isRetryableUploadStatus(status) {
+    return isRetryableStatus(status);
+}
+
+/** Exponential backoff for attempt N (1-based), capped. */
+export function uploadRetryDelayMs(attempt, baseMs, maxMs) {
+    return retryDelayMs(attempt, baseMs, maxMs);
+}
+
+// ---- Download retry policy (mirrors upload, used by fetchAndDecryptMedia) ----
+export const DOWNLOAD_MAX_ATTEMPTS = 3;
+
+/**
+ * Retry only transient download failures: network/no response (0), timeout,
+ * too-early, rate limit and 5xx. 4xx (auth, size, validation) is final.
+ * 401 is handled separately (single access-token refresh) and is not retryable
+ * here.
+ */
+export function isRetryableDownloadStatus(status) {
+    return isRetryableStatus(status);
+}
+
+/** Exponential backoff for attempt N (1-based), capped. */
+export function downloadRetryDelayMs(attempt, baseMs, maxMs) {
+    return retryDelayMs(attempt, baseMs, maxMs);
+}
+
+/** Shared transient-status classifier: 0 (network), 408, 425, 429, 500–599. */
+function isRetryableStatus(status) {
     if (status == null || status === '') return false;
     const n = Number(status);
     if (!Number.isFinite(n)) return false;
@@ -75,8 +103,8 @@ export function isRetryableUploadStatus(status) {
     return n >= 500 && n <= 599;
 }
 
-/** Exponential backoff for attempt N (1-based), capped. */
-export function uploadRetryDelayMs(attempt, baseMs, maxMs) {
+/** Shared exponential backoff, attempt N (1-based), capped. */
+function retryDelayMs(attempt, baseMs, maxMs) {
     const a = Math.max(1, Math.floor(Number(attempt) || 1));
     const base = Number(baseMs) > 0 ? Number(baseMs) : 500;
     const cap = Number(maxMs) > 0 ? Number(maxMs) : 4000;

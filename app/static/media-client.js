@@ -39,6 +39,9 @@ import {
     mediaAspectRatio,
     sanitizeThumbDataUrl,
     uploadRetryDelayMs,
+    DOWNLOAD_MAX_ATTEMPTS,
+    isRetryableDownloadStatus,
+    downloadRetryDelayMs,
 } from './media-safety.js';
 
     // ==================== MEDIA ATTACHMENTS (E2EE + blur preview) ====================
@@ -360,28 +363,48 @@ import {
     window.clearMediaPlainCache = clearMediaPlainCache;
 
     async function fetchAndDecryptMedia(mediaMeta, { authRetried = false } = {}) {
-        const res = await fetch(`/api/media/${encodeURIComponent(mediaMeta.id)}`, {
-            credentials: 'include',
-            headers: { Authorization: `Bearer ${host.getToken()}` },
-        });
-        if (res.status === 401 && !authRetried) {
-            const nt = await host.refreshAccessToken();
-            if (nt) {
-                // One retry only: a server that keeps answering 401 must not
-                // turn this into unbounded recursion.
-                return fetchAndDecryptMedia(mediaMeta, { authRetried: true });
+        const maxAttempts = DOWNLOAD_MAX_ATTEMPTS;
+        let lastErr = null;
+        for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+            try {
+                const res = await fetch(`/api/media/${encodeURIComponent(mediaMeta.id)}`, {
+                    credentials: 'include',
+                    headers: { Authorization: `Bearer ${host.getToken()}` },
+                });
+                // 401 → one access-token refresh, then retry the whole request
+                // (bounded by authRetried so a persistently-401 server cannot loop).
+                if (res.status === 401 && !authRetried) {
+                    const nt = await host.refreshAccessToken();
+                    if (nt) return fetchAndDecryptMedia(mediaMeta, { authRetried: true });
+                }
+                if (!res.ok) {
+                    const err = new Error('Не удалось скачать файл (' + res.status + ')');
+                    err.status = res.status;
+                    throw err;
+                }
+                const declared = Number(res.headers.get('content-length'));
+                if (Number.isFinite(declared) && declared > MEDIA_MAX_CIPHERTEXT_BYTES) {
+                    throw new Error('Файл слишком большой');
+                }
+                const buf = await res.arrayBuffer();
+                if (buf.byteLength > MEDIA_MAX_CIPHERTEXT_BYTES) {
+                    throw new Error('Файл слишком большой');
+                }
+                return decryptMediaBytes(buf, mediaMeta.key, mediaMeta.iv);
+            } catch (e) {
+                lastErr = e;
+                const status = e && e.status != null ? e.status : 0; // fetch TypeError → 0 (network)
+                if (status === 401) throw e; // refresh already attempted above
+                if (isRetryableDownloadStatus(status) && attempt < maxAttempts) {
+                    const wait = downloadRetryDelayMs(attempt);
+                    console.warn(`media download attempt ${attempt} failed (${status}), retry in ${wait}ms`);
+                    await new Promise((r) => setTimeout(r, wait));
+                    continue;
+                }
+                throw e;
             }
         }
-        if (!res.ok) throw new Error('Не удалось скачать файл (' + res.status + ')');
-        const declared = Number(res.headers.get('content-length'));
-        if (Number.isFinite(declared) && declared > MEDIA_MAX_CIPHERTEXT_BYTES) {
-            throw new Error('Файл слишком большой');
-        }
-        const buf = await res.arrayBuffer();
-        if (buf.byteLength > MEDIA_MAX_CIPHERTEXT_BYTES) {
-            throw new Error('Файл слишком большой');
-        }
-        return decryptMediaBytes(buf, mediaMeta.key, mediaMeta.iv);
+        throw lastErr;
     }
 
     function onAttachFilesSelected(ev) {
