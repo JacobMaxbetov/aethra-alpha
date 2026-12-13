@@ -4533,6 +4533,10 @@ async function renderNewMessage(msg) {
     // Read receipt = просто факт отрисовки чужого сообщения
     sendReadOnRender(msg);
     await hydrateMediaIn(div, { [String(messageId)]: content });
+    // Реакции уже могли быть в кэше (гидратация при открытии чата или WS-событие
+    // пришло раньше самого сообщения) — покажем чипы для только что отрисованного
+    // пузыря, иначе они «потеряются» до следующей перерисовки чата.
+    renderReactionsForMessage(messageId);
 }
 
     // ==================== MODALS ====================
