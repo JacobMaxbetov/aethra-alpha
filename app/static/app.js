@@ -60,6 +60,12 @@
       }
       return;
     }
+    if (act === 'revokeGroupInvite') {
+      if (typeof revokeGroupInvite === 'function') {
+        revokeGroupInvite(arg != null ? String(arg) : '');
+      }
+      return;
+    }
     if (act === 'reactOnMessage') {
       if (typeof reactEmoji === 'function') {
         reactEmoji(arg2 || '', arg != null ? Number(arg) : null);
@@ -5088,6 +5094,9 @@ async function renderNewMessage(msg) {
         const invInput = document.getElementById('groupInviteUsername');
         if (invInput) invInput.placeholder = atLimit ? 'Лимит 50 участников' : 'username';
         if (window.lucide) lucide.createIcons();
+        if (isAdmin) {
+          await loadGroupInviteLinks(chatId);
+        }
       } catch (e) {
         console.error(e);
         _setGroupInfoListStatus(list, 'Ошибка сети', 'text-red-400');
@@ -5402,6 +5411,7 @@ function setGroupStatusHeader(chat) {
         const btn = document.getElementById('groupInviteCopyBtn');
         if (el) { el.textContent = url; el.classList.remove('hidden'); }
         if (btn) btn.classList.remove('hidden');
+        await loadGroupInviteLinks(getGroupInfoChatId());
       } catch (e) {
         console.error(e);
         alert('Ошибка сети');
@@ -5420,6 +5430,94 @@ function setGroupStatusHeader(chat) {
       }
     }
     window.copyGroupInviteLink = copyGroupInviteLink;
+
+    /** Загрузить существующие ссылки-приглашения группы (только админ). */
+    async function loadGroupInviteLinks(gid) {
+      const wrap = document.getElementById('groupInviteLinksList');
+      if (!wrap) return;
+      wrap.textContent = '';
+      try {
+        const res = await fetch(`/api/chats/${gid}/invites`, {
+          credentials: 'include',
+          headers: { Authorization: `Bearer ${getToken()}` },
+        });
+        if (!res.ok) {
+          wrap.textContent = 'Не удалось загрузить ссылки';
+          return;
+        }
+        const links = await res.json();
+        if (!links.length) {
+          const p = document.createElement('p');
+          p.className = 'text-xs text-slate-500';
+          p.textContent = 'Активных ссылок-приглашений нет';
+          wrap.appendChild(p);
+          return;
+        }
+        for (const inv of links) {
+          const item = document.createElement('div');
+          item.className = 'flex items-center gap-2 px-3 py-2 bg-[#1e2937] border border-slate-700 rounded-xl';
+          const info = document.createElement('div');
+          info.className = 'min-w-0 flex-1';
+          const url = document.createElement('div');
+          url.className = 'text-xs font-mono text-slate-300 truncate';
+          url.title = inv.invite_url;
+          url.textContent = inv.invite_url;
+          const meta = document.createElement('div');
+          meta.className = 'text-[10px] text-slate-500';
+          const parts = [];
+          if (inv.expires_at) parts.push('истекает ' + new Date(inv.expires_at).toLocaleString());
+          if (inv.max_uses != null) parts.push(`${inv.use_count || 0}/${inv.max_uses}`);
+          meta.textContent = parts.join(' · ');
+          info.appendChild(url);
+          info.appendChild(meta);
+          item.appendChild(info);
+          if (inv.revoked_at) {
+            const b = document.createElement('span');
+            b.className = 'text-[10px] px-2 py-1 rounded-lg bg-slate-600 text-slate-500';
+            b.textContent = 'Отозвано';
+            item.appendChild(b);
+          } else {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.dataset.act = 'revokeGroupInvite';
+            btn.dataset.arg = inv.token;
+            btn.dataset.evt = 'click';
+            btn.className = 'text-[10px] px-2 py-1 rounded-lg bg-red-500/10 text-red-400 hover:bg-red-500/20';
+            btn.textContent = 'Отозвать';
+            item.appendChild(btn);
+          }
+          wrap.appendChild(item);
+        }
+      } catch (e) {
+        console.error(e);
+        wrap.textContent = 'Ошибка загрузки ссылок';
+      }
+    }
+
+    /** Отозвать ссылку-приглашение (только админ). */
+    async function revokeGroupInvite(token) {
+      if (!token) return;
+      if (!confirm('Отозвать эту ссылку-приглашение?')) return;
+      const gid = getGroupInfoChatId();
+      if (!gid || !getToken()) return;
+      try {
+        const res = await fetch(`/api/chats/${gid}/invites/${encodeURIComponent(token)}`, {
+          method: 'DELETE',
+          credentials: 'include',
+          headers: { Authorization: `Bearer ${getToken()}` },
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          alert(_apiDetail(err, 'Не удалось отозвать'));
+          return;
+        }
+        await loadGroupInviteLinks(gid);
+      } catch (e) {
+        console.error(e);
+        alert('Ошибка сети');
+      }
+    }
+    window.revokeGroupInvite = revokeGroupInvite;
 
     async function tryJoinInviteFromUrl() {
       if (!token) return;
