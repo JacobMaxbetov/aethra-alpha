@@ -2264,6 +2264,15 @@ const selectChatAny = selectChat;
                               if (data.mls_group_id && aethraMLS?.hasGroup(data.mls_group_id)) {
                                   await aethraMLS.processMessage(data.mls_group_id, data.payload, mt);
                                   if (msgId != null) mlsPlaintextCache[msgId] = null;
+                                  // После Remove-коммита серверный реестр leaf'ов уже очищен
+                                  // (кick/leave удаляют строку). Подтянем актуальную карту
+                                  // userId → leaf на ВСЕХ устройствах, обработавших коммит,
+                                  // иначе после F5 / на 2-м устройстве _leafByUser останется
+                                  // устаревшим и Remove может целиться в неверный leaf
+                                  // (OpenMLS переиспользует освободившиеся индексы).
+                                  if (mt === 'commit') {
+                                      await syncMlsLeafMap(data.mls_group_id);
+                                  }
                                   console.log("🔐 Применён входящий commit");
                               }
                           } catch (e) {
