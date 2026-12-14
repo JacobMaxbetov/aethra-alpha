@@ -223,3 +223,53 @@ async def test_concurrent_peer_downloads_use_unique_temp_files(tmp_path, monkeyp
     # Each request downloads into its own temp path (no shared writer).
     assert len(seen) == 2 and len({str(p) for p in seen}) == 2
     assert all(p.name.startswith(f"{mid}.bin.download.") for p in seen)
+
+
+async def test_download_peer_located_media_fetches_from_peer(tmp_path, monkeypatch):
+    """storage_location=peer with no local copy → fetched from storage peer and cached locally."""
+    mid = str(uuid.uuid4())
+    monkeypatch.setattr(media_router, "MEDIA_DIR", tmp_path)
+    monkeypatch.setattr(media_router.storage_peer, "peer_configured", lambda: True)
+
+    fetched = []
+
+    async def fake_get(_media_id, dest):
+        fetched.append((_media_id, dest))
+        dest.write_bytes(b"peer-ciphertext-bytes")
+        return True
+
+    monkeypatch.setattr(media_router.storage_peer, "get_file_to_path", fake_get)
+
+    resp = await media_router.download_media(
+        mid, db=_DB(_media_row(mid, "peer")),
+        current_user=type("U", (), {"id": 1})(),
+    )
+    assert resp.background is None
+    assert len(fetched) == 1
+    assert fetched[0][0] == mid
+    # Local cache copy created from the peer fetch.
+    assert (tmp_path / f"{mid}.bin").read_bytes() == b"peer-ciphertext-bytes"
+
+
+async def test_download_vps_pending_serves_local_staging(tmp_path, monkeypatch):
+    """storage_location=vps_pending still serves the VPS staging blob without consulting the peer."""
+    mid = str(uuid.uuid4())
+    (tmp_path / f"{mid}.bin").write_bytes(b"vps-staging-bytes")
+    monkeypatch.setattr(media_router, "MEDIA_DIR", tmp_path)
+    monkeypatch.setattr(media_router.storage_peer, "peer_configured", lambda: True)
+
+    peer_get_called = False
+
+    async def fake_get(_media_id, _dest):
+        nonlocal peer_get_called
+        peer_get_called = True
+        return False
+
+    monkeypatch.setattr(media_router.storage_peer, "get_file_to_path", fake_get)
+
+    resp = await media_router.download_media(
+        mid, db=_DB(_media_row(mid, "vps_pending")),
+        current_user=type("U", (), {"id": 1})(),
+    )
+    assert resp.background is None
+    assert not peer_get_called  # local staging served, peer not consulted

@@ -362,7 +362,14 @@ import {
     }
     window.clearMediaPlainCache = clearMediaPlainCache;
 
-    async function fetchAndDecryptMedia(mediaMeta, { authRetried = false } = {}) {
+    /**
+     * Скачать и расшифровать медиа-файл с bounded retry (transient статусы +
+     * один refresh на 401). Тело стримится, чтобы вызывающие могли сообщать о
+     * прогрессе загрузки (важно на медленных offload-пирах, RPi через Tailscale).
+     * @param {{ id, key, iv, mime, name, size? }} mediaMeta
+     * @param {{ authRetried?: boolean, onProgress?: (ratio: number) => void }} [options]
+     */
+    async function fetchAndDecryptMedia(mediaMeta, { authRetried = false, onProgress } = {}) {
         const maxAttempts = DOWNLOAD_MAX_ATTEMPTS;
         let lastErr = null;
         for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -375,7 +382,7 @@ import {
                 // (bounded by authRetried so a persistently-401 server cannot loop).
                 if (res.status === 401 && !authRetried) {
                     const nt = await host.refreshAccessToken();
-                    if (nt) return fetchAndDecryptMedia(mediaMeta, { authRetried: true });
+                    if (nt) return fetchAndDecryptMedia(mediaMeta, { authRetried: true, onProgress });
                 }
                 if (!res.ok) {
                     const err = new Error('Не удалось скачать файл (' + res.status + ')');
@@ -386,7 +393,26 @@ import {
                 if (Number.isFinite(declared) && declared > MEDIA_MAX_CIPHERTEXT_BYTES) {
                     throw new Error('Файл слишком большой');
                 }
-                const buf = await res.arrayBuffer();
+                // Stream the body so callers can report download progress —
+                // helpful on slow offload peers (RPi over Tailscale on mobile).
+                const reader = res.body.getReader();
+                const chunks = [];
+                let received = 0;
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+                    chunks.push(value);
+                    received += value.length;
+                    if (onProgress && Number.isFinite(declared) && declared > 0) {
+                        onProgress(received / declared);
+                    }
+                }
+                const buf = new Uint8Array(received);
+                let offset = 0;
+                for (const chunk of chunks) {
+                    buf.set(chunk, offset);
+                    offset += chunk.length;
+                }
                 if (buf.byteLength > MEDIA_MAX_CIPHERTEXT_BYTES) {
                     throw new Error('Файл слишком большой');
                 }
@@ -674,7 +700,19 @@ import {
             // Повторный полный рендер не должен снова качать/расшифровывать файл.
             let plain = _mediaPlainCacheGet(mediaMeta);
             if (!plain) {
-                plain = await fetchAndDecryptMedia(mediaMeta);
+                plain = await fetchAndDecryptMedia(mediaMeta, {
+                    onProgress: (r) => {
+                        if (!frame.isConnected) return;
+                        const spinner = frame.querySelector('[data-media-spinner]');
+                        if (spinner) {
+                            spinner.textContent = '';
+                            const pct = document.createElement('span');
+                            pct.className = 'text-xs text-slate-300';
+                            pct.textContent = `Загрузка из хранилища… ${Math.round(r * 100)}%`;
+                            spinner.appendChild(pct);
+                        }
+                    },
+                });
                 _mediaPlainCacheSet(mediaMeta, plain);
             }
             if (!frame.isConnected) return;
